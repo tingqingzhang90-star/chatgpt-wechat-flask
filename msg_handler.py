@@ -148,11 +148,11 @@ def handle_customer_message(open_kfid: str, customer_id: str,
                             open_kfid, customer_id, cmd_result,
                             skip_state_check=False,
                         )
-                        _do_transfer_human(open_kfid, customer_id, bot)
+                        _do_transfer_human(open_kfid, customer_id, bot, content)
                         logger.info(f"#指令转人工已发送提示: customer={customer_id}")
                         return ""
                     else:
-                        _do_transfer_human(open_kfid, customer_id, bot)
+                        _do_transfer_human(open_kfid, customer_id, bot, content)
                 return cmd_result
 
         # ── 2. AI意图识别（前置，参考 Weixinchart）──
@@ -185,11 +185,11 @@ def handle_customer_message(open_kfid: str, customer_id: str,
                         open_kfid, customer_id, reply_text,
                         skip_state_check=False,
                     )
-                    # 再执行转人工（state → 2/3）
-                    _do_transfer_human(open_kfid, customer_id, bot)
+                    # 再执行转人工（走网页客服通知流程，state保持1）
+                    _do_transfer_human(open_kfid, customer_id, bot, content)
                     logger.info(f"已转人工并发送提示: customer={customer_id}")
                 else:
-                    _do_transfer_human(open_kfid, customer_id, bot)
+                    _do_transfer_human(open_kfid, customer_id, bot, content)
                 # 返回空字符串，表示消息已自行发送，wecom.py 不需要再发
                 return ""
             else:
@@ -241,19 +241,47 @@ def handle_customer_message(open_kfid: str, customer_id: str,
         return "抱歉，AI服务暂时不可用，请稍后再试。"
 
 
-def _do_transfer_human(open_kfid: str, customer_id: str, bot=None):
-    """执行转人工操作（调用企业微信API变更会话状态）"""
-    from wecom import get_wecom_client
-    client = get_wecom_client()
-    if not client:
-        logger.error("转人工失败: WeComClient不可用")
-        return False
+def _do_transfer_human(open_kfid: str, customer_id: str, bot=None,
+                        customer_msg: str = ""):
+    """执行转人工操作
+
+    策略：
+    - 如果Bot配置了 human_servicer_userid（指定接待人员），调用企微转人工API
+      （会话状态变为2/3，由企微端接待人员处理）
+    - 如果未指定接待人员，走网页客服工作台流程：
+      不调用企微API（会话状态保持1），仅设置内部转人工标记并推送通知到网页客服端。
+      客服接听后通过 send_msg API 回复（与AI回复同路径，state=1可正常发送）。
+    """
+    from wecom import get_wecom_client, _set_human_transfer
 
     servicer = ""
     if bot and getattr(bot, "human_servicer_userid", ""):
         servicer = bot.human_servicer_userid
 
-    return client.transfer_to_human(open_kfid, customer_id, servicer)
+    bot_name = bot.name if bot else "默认客服"
+
+    if servicer:
+        # 指定了接待人员 → 使用企微转人工API（state→2/3）
+        client = get_wecom_client()
+        if not client:
+            logger.error("转人工失败: WeComClient不可用")
+            return False
+        return client.transfer_to_human(open_kfid, customer_id, servicer)
+    else:
+        # 未指定接待人员 → 网页客服工作台流程
+        # 1. 设置转人工标记（阻止AI自动回复，客户可发 #ai 取消）
+        _set_human_transfer(open_kfid, customer_id, True)
+        # 2. 推送通知到网页客服工作台
+        try:
+            from blueprints.kefu_bp import add_transfer_notification
+            add_transfer_notification(
+                open_kfid, customer_id, bot_name,
+                reason="用户请求转人工", customer_msg=customer_msg,
+            )
+        except Exception as e:
+            logger.error(f"推送转人工通知失败: {e}")
+        logger.info(f"已推送转人工通知到网页客服工作台: customer={customer_id}")
+        return True
 
 
 def _handle_customer_command(open_kfid: str, content: str, bot=None) -> str:

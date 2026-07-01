@@ -43,6 +43,67 @@ def clear_agent_handling(open_kfid: str, customer_id: str):
     _agent_handling_sessions.pop(_session_key(open_kfid, customer_id), None)
 
 
+# ── 转人工通知队列（内存，进程级）──
+# AI意图识别到转人工时，推入此队列，网页客服端轮询获取并接听
+# 会话状态保持1(智能助手)，客服接听后通过send_msg回复（与AI回复同路径）
+_transfer_notifications: dict = {}  # "open_kfid:customer_id" -> notification dict
+_TRANSFER_TIMEOUT = 120  # 转人工通知超时秒数
+
+
+def add_transfer_notification(open_kfid: str, customer_id: str,
+                               bot_name: str = "", reason: str = "",
+                               customer_msg: str = ""):
+    """添加转人工通知到队列（AI识别到转人工意图时调用）"""
+    key = _session_key(open_kfid, customer_id)
+    _transfer_notifications[key] = {
+        "open_kfid": open_kfid,
+        "customer_id": customer_id,
+        "bot_name": bot_name,
+        "reason": reason or "用户请求转人工",
+        "customer_msg": customer_msg,
+        "created_at": time.time(),
+        "status": "pending",  # pending / accepted / timeout / dismissed
+        "assigned_to": "",
+        "accepted_at": None,
+    }
+    logger.info(f"转人工通知已入队: customer={customer_id}, bot={bot_name}, reason={reason}")
+
+
+def remove_transfer_notification(open_kfid: str, customer_id: str):
+    """移除转人工通知"""
+    _transfer_notifications.pop(_session_key(open_kfid, customer_id), None)
+
+
+def get_pending_notifications() -> list:
+    """获取所有待处理的转人工通知（同时清理超时通知）"""
+    now = time.time()
+    result = []
+    for key, n in list(_transfer_notifications.items()):
+        if n["status"] != "pending":
+            continue
+        elapsed = now - n["created_at"]
+        if elapsed > _TRANSFER_TIMEOUT:
+            n["status"] = "timeout"
+            # 通知客户当前繁忙，并恢复AI回复
+            try:
+                from wecom import get_wecom_client, clear_human_transfer
+                client = get_wecom_client()
+                if client:
+                    client.send_customer_text_message(
+                        n["open_kfid"], n["customer_id"],
+                        "当前客服繁忙，暂时无人接听。已为您切回AI助手，"
+                        "如仍需人工服务请回复 #human。",
+                    )
+                clear_human_transfer(n["open_kfid"], n["customer_id"])
+                logger.info(f"转人工通知超时，已恢复AI: customer={n['customer_id']}")
+            except Exception as e:
+                logger.error(f"转人工通知超时处理失败: {e}")
+            continue
+        n["elapsed"] = int(elapsed)
+        result.append(dict(n))
+    return result
+
+
 # ===================== 页面路由 =====================
 
 @kefu_bp.route("/kefu")
@@ -90,6 +151,7 @@ def list_sessions():
 
         key = _session_key(msg.open_kfid, msg.customer_id)
         handling = _agent_handling_sessions.get(key)
+        notification = _transfer_notifications.get(key)
 
         # 内容摘要
         summary = msg.content[:50] if msg.content else f"[{msg.msgtype}]"
@@ -104,6 +166,8 @@ def list_sessions():
             "unread_count": unread_count,
             "is_handling": key in _agent_handling_sessions,
             "handling_agent": handling.get("agent", "") if handling else "",
+            "transfer_pending": bool(notification and notification["status"] == "pending"),
+            "transfer_reason": notification.get("reason", "") if notification and notification["status"] == "pending" else "",
         })
 
     return jsonify({"code": 0, "data": {"sessions": sessions, "total": len(sessions)}})
@@ -167,9 +231,10 @@ def send_reply():
     if not client:
         return jsonify({"code": 500, "msg": "企业微信配置不完整"}), 500
 
-    # 发送消息（state=1时可直接发送，skip_state_check=True避免不必要的状态检查）
+    # 与AI回复路径完全一致：不跳过状态检查，由 send_msg API 内部
+    # 调用 ensure_ai_service_state 处理（state=1时直接返回True不变更状态）
     success = client.send_customer_text_message(
-        open_kfid, customer_id, content, skip_state_check=True
+        open_kfid, customer_id, content
     )
 
     if not success:
@@ -196,7 +261,7 @@ def send_reply():
 @kefu_bp.route("/api/kefu/handle", methods=["POST"])
 @jwt_required()
 def take_over():
-    """客服接管会话（接管后AI不自动回复）"""
+    """客服接管会话（接管后AI不自动回复，微信侧状态保持1不变）"""
     agent_email = get_jwt_identity()
     data = request.get_json() or {}
     open_kfid = data.get("open_kfid", "")
@@ -205,7 +270,22 @@ def take_over():
     if not open_kfid or not customer_id:
         return jsonify({"code": 400, "msg": "参数不完整"}), 400
 
+    from wecom import clear_human_transfer
+
+    # 接管只是设置内部标记，让AI不再自动回复，由客服手动回复。
+    # 不触碰微信侧会话状态——客服发消息用同一个 send_msg API，
+    # 和AI回复完全一致，状态检查由 send_msg API 内部处理。
+    # 如果AI能回复成功(state=1)，客服接管后用同一API也能成功。
+
+    # 1. 先设置接管标记（立即阻止AI自动回复，避免竞态：标记未设置时AI抢答）
     set_agent_handling(open_kfid, customer_id, agent_email)
+
+    # 2. 清除旧的转人工标记（_human_transfer_sessions），避免旧机制干扰
+    clear_human_transfer(open_kfid, customer_id)
+
+    # 3. 清除转人工通知（如果是从通知进来的，通知已被处理）
+    remove_transfer_notification(open_kfid, customer_id)
+
     logger.info(f"客服接管会话: agent={agent_email}, customer={customer_id}")
     return jsonify({"code": 0, "msg": "已接管会话，AI将不再自动回复"})
 
@@ -222,8 +302,85 @@ def release():
         return jsonify({"code": 400, "msg": "参数不完整"}), 400
 
     clear_agent_handling(open_kfid, customer_id)
+    remove_transfer_notification(open_kfid, customer_id)
     logger.info(f"释放会话: customer={customer_id}")
     return jsonify({"code": 0, "msg": "已释放会话，AI将恢复自动回复"})
+
+
+# ===================== 转人工通知 API =====================
+
+@kefu_bp.route("/api/kefu/notifications")
+@jwt_required()
+def get_notifications():
+    """轮询获取待处理的转人工通知（前端每3秒调用）
+    返回 pending 状态的通知列表，同时清理超时通知
+    """
+    notifications = get_pending_notifications()
+    return jsonify({
+        "code": 0,
+        "data": {"notifications": notifications, "total": len(notifications)},
+    })
+
+
+@kefu_bp.route("/api/kefu/notifications/accept", methods=["POST"])
+@jwt_required()
+def accept_notification():
+    """客服接听转人工通知（自动接管会话）
+    POST /api/kefu/notifications/accept
+    Body: {"open_kfid": "xxx", "customer_id": "xxx"}
+    """
+    agent_email = get_jwt_identity()
+    data = request.get_json() or {}
+    open_kfid = data.get("open_kfid", "")
+    customer_id = data.get("customer_id", "")
+
+    if not open_kfid or not customer_id:
+        return jsonify({"code": 400, "msg": "参数不完整"}), 400
+
+    key = _session_key(open_kfid, customer_id)
+    n = _transfer_notifications.get(key)
+    if not n or n["status"] != "pending":
+        return jsonify({"code": 409, "msg": "通知已被接听或不存在"}), 409
+
+    # 标记通知为已接听
+    n["status"] = "accepted"
+    n["assigned_to"] = agent_email
+    n["accepted_at"] = time.time()
+
+    # 自动接管会话：设置接管标记 + 清除转人工标记
+    set_agent_handling(open_kfid, customer_id, agent_email)
+    from wecom import clear_human_transfer
+    clear_human_transfer(open_kfid, customer_id)
+
+    logger.info(f"客服接听转人工通知: agent={agent_email}, customer={customer_id}")
+    return jsonify({"code": 0, "msg": "已接听", "data": dict(n)})
+
+
+@kefu_bp.route("/api/kefu/notifications/dismiss", methods=["POST"])
+@jwt_required()
+def dismiss_notification():
+    """客服忽略转人工通知（交回AI自动回复）
+    POST /api/kefu/notifications/dismiss
+    Body: {"open_kfid": "xxx", "customer_id": "xxx"}
+    """
+    data = request.get_json() or {}
+    open_kfid = data.get("open_kfid", "")
+    customer_id = data.get("customer_id", "")
+
+    if not open_kfid or not customer_id:
+        return jsonify({"code": 400, "msg": "参数不完整"}), 400
+
+    key = _session_key(open_kfid, customer_id)
+    n = _transfer_notifications.get(key)
+    if n:
+        n["status"] = "dismissed"
+
+    # 清除转人工标记，恢复AI自动回复
+    from wecom import clear_human_transfer
+    clear_human_transfer(open_kfid, customer_id)
+
+    logger.info(f"客服忽略转人工通知，恢复AI: customer={customer_id}")
+    return jsonify({"code": 0, "msg": "已忽略，AI已恢复自动回复"})
 
 
 # ===================== 媒体代理 API =====================

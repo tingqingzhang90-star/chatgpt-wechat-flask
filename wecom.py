@@ -14,6 +14,7 @@ import xmltodict
 import requests
 from Crypto.Cipher import AES
 from flask import Blueprint, request, Response, current_app
+from models import db
 from config import Config
 
 logger = logging.getLogger(__name__)
@@ -378,10 +379,10 @@ class WeComClient:
             return self.transfer_service_state(open_kfid, customer_id, 1)
         
         if state == 2:
-            # 待接入池：不能直接转回AI，需先结束会话让客户重新发起
-            logger.warning(f"会话处于待接入池(state=2)，无法转回AI，需结束会话后由客户重新发起")
-            # 尝试结束会话，客户重新发消息后会进入 state=0
-            self.end_service(open_kfid, customer_id)
+            # 待接入池：API限制只能转为3（接入人工），不能直接转回1
+            # 不结束会话（end_service是破坏性操作，会让客户无法收到任何回复）
+            logger.warning(f"会话处于待接入池(state=2)，无法转回AI，API无法发送消息 "
+                           f"(customer={customer_id})")
             return False
         
         if state == 3:
@@ -811,11 +812,47 @@ def _handle_customer_event(xml_data: dict):
         )
         thread.start()
 
-    # 如果还有更多，继续拉取（但不递归处理旧消息）
-    if has_more == 1:
+    # 如果还有更多，立即继续拉取，避免等待下次微信回调（间隔可达20+s）
+    while has_more == 1:
+        cursor = _customer_cursors.get(open_kfid, "")
+        resp = client.sync_customer_messages(open_kfid, cursor)
+        if resp.get("errcode") != 0:
+            logger.error(f"同步客服消息失败(has_more): {resp}")
+            break
         next_cursor = resp.get("next_cursor", "")
         if next_cursor:
             _customer_cursors[open_kfid] = next_cursor
+        msg_list = resp.get("msg_list", [])
+        has_more = resp.get("has_more", 0)
+        logger.info(f"继续拉取到 {len(msg_list)} 条客服消息，has_more={has_more}")
+
+        # 过滤并处理
+        fresh_msgs = []
+        skipped_old = 0
+        skipped_sys = 0
+        for msg in msg_list:
+            send_time = int(msg.get("send_time", 0))
+            origin = int(msg.get("origin", 0))
+            if origin != 3:
+                skipped_sys += 1
+                continue
+            if now_ts - send_time > 120:
+                skipped_old += 1
+                continue
+            fresh_msgs.append(msg)
+        if skipped_old > 0:
+            logger.info(f"跳过了 {skipped_old} 条超时旧消息")
+        if skipped_sys > 0:
+            logger.info(f"跳过了 {skipped_sys} 条系统/非客户消息")
+        if fresh_msgs:
+            logger.info(f"准备处理 {len(fresh_msgs)} 条有效消息（后台线程）")
+            for msg in fresh_msgs:
+                thread = threading.Thread(
+                    target=_safe_process_customer_message,
+                    args=(flask_app, client, open_kfid, msg),
+                    daemon=True,
+                )
+                thread.start()
 
 
 def _safe_process_customer_message(flask_app, client, open_kfid: str, msg: dict):
