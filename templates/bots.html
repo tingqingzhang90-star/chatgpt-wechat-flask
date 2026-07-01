@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}机器人管理{% endblock %}
+{% block extra_head %}
+<style>
+    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; }
+    .page-header h1 { font-size:24px; }
+    .bot-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:16px; }
+    .bot-card { background:var(--card-bg); padding:24px; border-radius:12px;
+                box-shadow:0 2px 12px rgba(0,0,0,.04); transition:transform .2s; position:relative; }
+    .bot-card:hover { transform:translateY(-2px); }
+    .bot-card h3 { margin:0 0 8px; font-size:17px; }
+    .bot-card .desc { color:var(--text-secondary); font-size:13px; margin-bottom:12px;
+                       display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+    .bot-card .meta { font-size:12px; color:var(--text-muted); margin-bottom:8px; }
+    .bot-card .tags { display:flex; gap:6px; margin-bottom:14px; flex-wrap:wrap; }
+    .badge { padding:2px 10px; border-radius:12px; font-size:11px; font-weight:500; }
+    .badge-model { background:#e8f4fd; color:#0369a1; }
+    .badge-public { background:#dcfce7; color:#166534; }
+    .badge-private { background:#f3f4f6; color:#6b7280; }
+    .bot-card .actions { display:flex; gap:8px; }
+    .btn { padding:6px 16px; border-radius:6px; font-size:13px; cursor:pointer; text-decoration:none;
+           border:none; display:inline-block; }
+    .btn-primary { background:var(--primary); color:#fff; }
+    .btn-danger { background:var(--danger); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+    .btn-sm { padding:4px 12px; font-size:12px; }
+    .create-card { border:2px dashed var(--border); display:flex; justify-content:center;
+                   align-items:center; min-height:200px; cursor:pointer;
+                   background:var(--card-bg); border-radius:12px; transition:all .2s; }
+    .create-card:hover { border-color:var(--primary); background:#f8faff; }
+    .create-card .create-inner { text-align:center; color:var(--text-secondary); }
+    .create-card .create-inner .icon { font-size:40px; margin-bottom:8px; }
+    .modal-overlay { display:none; position:fixed; top:0; left:0; right:0; bottom:0;
+                     background:rgba(0,0,0,.4); z-index:100; justify-content:center; align-items:flex-start;
+                     padding-top:60px; }
+    .modal-overlay.active { display:flex; }
+    .modal { background:var(--card-bg); padding:32px; border-radius:14px; width:480px;
+             box-shadow:0 8px 32px rgba(0,0,0,.12); }
+    .modal h2 { margin:0 0 24px; font-size:20px; }
+    .form-group { margin-bottom:18px; }
+    .form-group label { display:block; margin-bottom:6px; font-weight:500; font-size:14px; }
+    .form-group input, .form-group textarea, .form-group select { width:100%; padding:10px 14px;
+            border:1px solid var(--border); border-radius:8px; font-size:14px; box-sizing:border-box; }
+    .form-group textarea { resize:vertical; min-height:80px; }
+    .modal-actions { display:flex; gap:10px; justify-content:flex-end; margin-top:24px; }
+    .empty-state { text-align:center; padding:80px 0; color:var(--text-secondary); }
+    .empty-state .icon { font-size:56px; margin-bottom:16px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>🤖 机器人管理</h1>
+    <button class="btn btn-primary" onclick="openCreateModal()">+ 新建机器人</button>
+</div>
+
+{% if bots %}
+<div class="bot-grid">
+    {% for bot in bots %}
+    <div class="bot-card">
+        <h3>{{ bot.name }}</h3>
+        <div class="desc">{{ bot.description or '暂无描述' }}</div>
+        <div class="tags">
+            <span class="badge badge-model">{{ bot.model_type }}/{{ bot.model_name }}</span>
+            {% if bot.is_public %}
+            <span class="badge badge-public">公开</span>
+            {% else %}
+            <span class="badge badge-private">私有</span>
+            {% endif %}
+            {% for binding in bot.customer_bindings %}
+            <span class="badge badge-model">客服: {{ binding.open_kfid[:12] }}...</span>
+            {% endfor %}
+        </div>
+        <div class="meta">更新于 {{ bot.updated_at.strftime('%Y-%m-%d %H:%M') }}</div>
+        <div class="actions">
+            <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary btn-sm">💬</a>
+            <a href="/bot/{{ bot.id }}" class="btn btn-outline btn-sm">设置</a>
+            <button class="btn btn-danger btn-sm" onclick="deleteBot({{ bot.id }})">删除</button>
+        </div>
+    </div>
+    {% endfor %}
+    <div class="create-card" onclick="openCreateModal()">
+        <div class="create-inner">
+            <div class="icon">+</div>
+            <div>创建新机器人</div>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="empty-state">
+    <div class="icon">🤖</div>
+    <p>还没有机器人</p>
+    <button class="btn btn-primary" onclick="openCreateModal()" style="margin-top:16px;">+ 创建第一个机器人</button>
+</div>
+{% endif %}
+
+<!-- 创建 Modal -->
+<div class="modal-overlay" id="create-modal">
+    <div class="modal" onclick="event.stopPropagation()">
+        <h2>新建机器人</h2>
+        <form id="create-form">
+            <div class="form-group">
+                <label>名称 *</label>
+                <input type="text" name="name" placeholder="例如: 客服助手" required>
+            </div>
+            <div class="form-group">
+                <label>描述</label>
+                <textarea name="description" placeholder="简要描述这个机器人的用途..."></textarea>
+            </div>
+            <div class="form-group">
+                <label>System Prompt</label>
+                <textarea name="system_prompt" placeholder="设置AI的角色和行为..."></textarea>
+            </div>
+            <div class="form-group">
+                <label>欢迎语</label>
+                <input type="text" name="welcome_msg" placeholder="用户首次进入时的欢迎词">
+            </div>
+            <div class="form-group">
+                <label>AI 提供商</label>
+                <select name="model_type">
+                    <option value="openai">OpenAI</option>
+                    <option value="deepseek">DeepSeek</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>模型名</label>
+                <input type="text" name="model_name" value="gpt-3.5-turbo" placeholder="gpt-3.5-turbo">
+            </div>
+            <div class="form-group">
+                <label>Temperature (0-2)</label>
+                <input type="number" name="temperature" value="0.8" min="0" max="2" step="0.1">
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" name="is_public"> 公开（可在发现页展示）</label>
+            </div>
+            <p class="error-msg" id="create-error"></p>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-outline" onclick="closeCreateModal()">取消</button>
+                <button type="submit" class="btn btn-primary">创建</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function openCreateModal() {
+    document.getElementById("create-modal").classList.add("active");
+    document.getElementById("create-error").style.display = "none";
+}
+function closeCreateModal() {
+    document.getElementById("create-modal").classList.remove("active");
+}
+document.getElementById("create-modal").addEventListener("click", closeCreateModal);
+
+document.getElementById("create-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const data = {
+        name: form.name.value,
+        description: form.description.value,
+        system_prompt: form.system_prompt.value,
+        welcome_msg: form.welcome_msg.value,
+        model_type: form.model_type.value,
+        model_name: form.model_name.value,
+        temperature: parseFloat(form.temperature.value),
+        is_public: form.is_public.checked,
+    };
+    const resp = await fetch("/api/bot/create", {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+        body: JSON.stringify(data)
+    });
+    const result = await resp.json();
+    if (result.code === 0) {
+        location.reload();
+    } else {
+        document.getElementById("create-error").textContent = result.msg;
+        document.getElementById("create-error").style.display = "block";
+    }
+});
+
+async function deleteBot(botId) {
+    if (!confirm("确定要删除这个机器人吗？此操作不可恢复。")) return;
+    const resp = await fetch(`/api/bot/${botId}/delete`, {
+        method: "POST",
+        headers: {"Authorization": "Bearer " + TOKEN}
+    });
+    const r = await resp.json();
+    if (r.code === 0) location.reload();
+    else alert(r.msg);
+}
+</script>
+{% endblock %}

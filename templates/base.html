@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI助手后台 - {% block title %}首页{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <a href="/" class="nav-brand">🤖 AI助手后台</a>
+            <div class="nav-links">
+                {% if current_user.is_authenticated %}
+                <a href="/" class="nav-link">仪表盘</a>
+                <a href="/bots" class="nav-link">机器人管理</a>
+                <a href="/admin/settings" class="nav-link">系统设置</a>
+                <a href="/admin/customers" class="nav-link">客服管理</a>
+                <a href="/auth/logout" class="nav-link nav-logout">退出</a>
+                <span class="nav-user">{{ current_user.email }}</span>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <main class="main-container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-messages">
+            {% for category, message in messages %}
+            <div class="flash flash-{{ category }}">{{ message }}</div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    <script>
+        const TOKEN = localStorage.getItem("access_token") || "";
+    </script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

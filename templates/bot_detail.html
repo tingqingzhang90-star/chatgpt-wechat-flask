@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+{% block title %}{{ bot.name }} - 设置{% endblock %}
+{% block extra_head %}
+<style>
+    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; }
+    .page-header h1 { font-size:24px; }
+    .setting-section { background:var(--card-bg); padding:24px; border-radius:12px;
+                       margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
+    .setting-section h2 { font-size:17px; margin:0 0 16px; padding-bottom:12px; border-bottom:1px solid var(--border); }
+    .form-group { margin-bottom:16px; }
+    .form-group label { display:block; margin-bottom:6px; font-weight:500; font-size:14px; }
+    .form-group input, .form-group textarea, .form-group select { width:100%; padding:10px 14px;
+            border:1px solid var(--border); border-radius:8px; font-size:14px; box-sizing:border-box; }
+    .form-group textarea { resize:vertical; min-height:100px; font-family:monospace; font-size:13px; }
+    .form-hint { font-size:12px; color:var(--text-muted); margin-top:4px; }
+    .btn { padding:8px 20px; border-radius:6px; font-size:14px; cursor:pointer; border:none; text-decoration:none; }
+    .btn-primary { background:var(--primary); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+    .btn-success { background:var(--success); color:#fff; }
+    .success-msg { color:var(--success); font-size:14px; margin-top:8px; display:none; }
+    .error-msg { color:var(--danger); font-size:14px; margin-top:8px; display:none; }
+    .binding-list { list-style:none; padding:0; }
+    .binding-item { display:flex; align-items:center; padding:10px 14px; border:1px solid var(--border);
+                    border-radius:8px; margin-bottom:8px; }
+    .binding-item .kfid { flex:1; font-family:monospace; font-size:13px; }
+    .binding-item button { margin-left:12px; }
+    .add-binding { display:flex; gap:8px; margin-top:12px; }
+    .add-binding input { flex:1; }
+    .btn-sm { padding:4px 12px; font-size:12px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>⚙️ {{ bot.name }}</h1>
+    <div style="display:flex; gap:8px;">
+        <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary">💬 对话</a>
+        <a href="/bots" class="btn btn-outline">← 返回</a>
+    </div>
+</div>
+
+<!-- 基本信息 -->
+<div class="setting-section">
+    <h2>基本信息</h2>
+    <form id="basic-form">
+        <div class="form-group">
+            <label>名称</label>
+            <input type="text" name="name" value="{{ bot.name }}">
+        </div>
+        <div class="form-group">
+            <label>头像URL</label>
+            <input type="text" name="avatar" value="{{ bot.avatar or '' }}" placeholder="https://...">
+        </div>
+        <div class="form-group">
+            <label>描述</label>
+            <textarea name="description">{{ bot.description or '' }}</textarea>
+        </div>
+        <div class="form-group">
+            <label>欢迎语</label>
+            <input type="text" name="welcome_msg" value="{{ bot.welcome_msg or '' }}">
+        </div>
+        <div class="form-group">
+            <label><input type="checkbox" name="is_public" {% if bot.is_public %}checked{% endif %}> 公开</label>
+        </div>
+        <p class="success-msg" id="basic-msg">✅ 保存成功</p>
+        <p class="error-msg" id="basic-err"></p>
+        <button type="submit" class="btn btn-primary">保存基本信息</button>
+    </form>
+</div>
+
+<!-- AI 模型配置 -->
+<div class="setting-section">
+    <h2>AI 模型配置</h2>
+    <form id="model-form">
+        <div class="form-group">
+            <label>提供商</label>
+            <select name="model_type" id="model-type" onchange="updateModelOptions()">
+                <option value="openai" {% if bot.model_type=='openai' %}selected{% endif %}>OpenAI</option>
+                <option value="deepseek" {% if bot.model_type=='deepseek' %}selected{% endif %}>DeepSeek</option>
+                <option value="qwen" {% if bot.model_type=='qwen' %}selected{% endif %}>Qwen (通义千问)</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>模型名</label>
+            <select name="model_name" id="model-name" onchange="onModelSelect()"></select>
+            <input type="text" id="model-name-custom" placeholder="输入自定义模型名"
+                   style="display:none;margin-top:8px;">
+            <div class="form-hint" id="model-hint">选择提供商后将显示对应模型列表</div>
+        </div>
+        <div class="form-group">
+            <label>Temperature ({{ "%.1f"|format(bot.temperature) }})</label>
+            <input type="range" name="temperature" min="0" max="2" step="0.1" value="{{ bot.temperature }}"
+                   oninput="this.nextElementSibling.textContent = this.value">
+            <span>{{ "%.1f"|format(bot.temperature) }}</span>
+        </div>
+        <p class="success-msg" id="model-msg">✅ 保存成功</p>
+        <button type="submit" class="btn btn-primary">保存模型配置</button>
+    </form>
+</div>
+
+<!-- System Prompt -->
+<div class="setting-section">
+    <h2>System Prompt</h2>
+    <form id="prompt-form">
+        <div class="form-group">
+            <label>系统提示词</label>
+            <textarea name="system_prompt" rows="6">{{ bot.system_prompt or '' }}</textarea>
+            <div class="form-hint">定义AI的角色、行为和知识范围</div>
+        </div>
+        <p class="success-msg" id="prompt-msg">✅ 保存成功</p>
+        <button type="submit" class="btn btn-primary">保存 Prompt</button>
+    </form>
+</div>
+
+<!-- 客服绑定 -->
+<div class="setting-section">
+    <h2>客服账号绑定</h2>
+    <p style="color:var(--text-secondary); font-size:13px; margin-bottom:14px;">
+        绑定企业微信客服账号后，该客服的对话将由此机器人处理
+    </p>
+    <ul class="binding-list" id="binding-list">
+        {% for binding in bot.customer_bindings %}
+        <li class="binding-item" id="binding-{{ binding.id }}">
+            <span class="kfid">{{ binding.open_kfid }}</span>
+            <button class="btn btn-sm btn-outline" onclick="unbind('{{ binding.open_kfid }}')">解绑</button>
+        </li>
+        {% endfor %}
+        {% if not bot.customer_bindings.count() %}
+        <li style="color:var(--text-muted); padding:8px 14px;">暂未绑定客服账号</li>
+        {% endif %}
+    </ul>
+    <div class="add-binding">
+        <input type="text" id="bind-input" placeholder="输入客服 OpenKfID">
+        <button class="btn btn-primary btn-sm" onclick="bindCustomer()">绑定</button>
+    </div>
+    <p class="success-msg" id="bind-msg"></p>
+    <p class="error-msg" id="bind-err"></p>
+</div>
+
+<script>
+const BOT_ID = {{ bot.id }};
+
+async function saveField(data, msgEl) {
+    const resp = await fetch(`/api/bot/${BOT_ID}/update`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+        body: JSON.stringify(data)
+    });
+    const r = await resp.json();
+    if (r.code === 0) {
+        msgEl.style.display = "block";
+        setTimeout(() => { msgEl.style.display = "none"; }, 3000);
+    }
+}
+
+document.getElementById("basic-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    await saveField({
+        name: f.name.value, avatar: f.avatar.value,
+        description: f.description.value, welcome_msg: f.welcome_msg.value,
+        is_public: f.is_public.checked
+    }, document.getElementById("basic-msg"));
+});
+
+// ── 模型选择逻辑 ──
+
+const MODEL_OPTIONS = {
+    openai: [
+        { value: "gpt-4o", label: "GPT-4o" },
+        { value: "gpt-4o-mini", label: "GPT-4o Mini (性价比)" },
+        { value: "gpt-4-turbo", label: "GPT-4 Turbo" },
+        { value: "gpt-4", label: "GPT-4" },
+        { value: "gpt-3.5-turbo", label: "GPT-3.5 Turbo" },
+        { value: "o1", label: "o1 (推理)" },
+        { value: "o1-mini", label: "o1-mini" },
+    ],
+    deepseek: [
+        { value: "deepseek-chat", label: "DeepSeek Chat (V3)" },
+        { value: "deepseek-reasoner", label: "DeepSeek Reasoner (R1)" },
+    ],
+    qwen: [
+        { value: "qwen-plus", label: "Qwen-Plus (推荐)" },
+        { value: "qwen-max", label: "Qwen-Max (高性能)" },
+        { value: "qwen-turbo-latest", label: "Qwen-Turbo (快速)" },
+        { value: "qwen-long", label: "Qwen-Long (长文本)" },
+    ],
+};
+
+function updateModelOptions() {
+    const provider = document.getElementById("model-type").value;
+    const select = document.getElementById("model-name");
+    const customInput = document.getElementById("model-name-custom");
+    const hint = document.getElementById("model-hint");
+    const current = "{{ bot.model_name }}";
+
+    select.innerHTML = "";
+    const models = MODEL_OPTIONS[provider] || [];
+
+    let hasMatch = false;
+    models.forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.value;
+        opt.textContent = m.label;
+        if (m.value === current) { opt.selected = true; hasMatch = true; }
+        select.appendChild(opt);
+    });
+
+    // 自定义模型选项
+    const customOpt = document.createElement("option");
+    customOpt.value = "__custom__";
+    customOpt.textContent = "🔧 自定义模型...";
+    select.appendChild(customOpt);
+
+    // 如果当前模型不在预设列表中，选中自定义
+    if (!hasMatch && current) {
+        customOpt.selected = true;
+        customInput.style.display = "block";
+        customInput.value = current;
+    } else {
+        customInput.style.display = "none";
+    }
+
+    hint.textContent = models.length > 0
+        ? models.find(m => m.value === select.value)?.label || ""
+        : "输入自定义模型名称";
+}
+
+function onModelSelect() {
+    const select = document.getElementById("model-name");
+    const customInput = document.getElementById("model-name-custom");
+    if (select.value === "__custom__") {
+        customInput.style.display = "block";
+        customInput.focus();
+    } else {
+        customInput.style.display = "none";
+    }
+}
+
+// 获取当前有效的模型名
+function getModelName() {
+    const select = document.getElementById("model-name");
+    const customInput = document.getElementById("model-name-custom");
+    return select.value === "__custom__" ? customInput.value.trim() : select.value;
+}
+
+// 初始化
+updateModelOptions();
+
+document.getElementById("model-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const modelName = getModelName();
+    if (!modelName) {
+        document.getElementById("model-msg").textContent = "⚠️ 请输入模型名";
+        document.getElementById("model-msg").style.display = "block";
+        return;
+    }
+    await saveField({
+        model_type: f.model_type.value, model_name: modelName,
+        temperature: parseFloat(f.temperature.value)
+    }, document.getElementById("model-msg"));
+});
+
+document.getElementById("prompt-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await saveField({ system_prompt: e.target.system_prompt.value },
+        document.getElementById("prompt-msg"));
+});
+
+async function bindCustomer() {
+    const openKfId = document.getElementById("bind-input").value.trim();
+    if (!openKfId) return;
+    const resp = await fetch(`/api/bot/${BOT_ID}/customer/bind`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+        body: JSON.stringify({open_kfid: openKfId})
+    });
+    const r = await resp.json();
+    const m = document.getElementById("bind-msg");
+    if (r.code === 0) {
+        m.textContent = "✅ 绑定成功"; m.style.display = "block";
+        setTimeout(() => location.reload(), 1000);
+    } else {
+        document.getElementById("bind-err").textContent = r.msg;
+        document.getElementById("bind-err").style.display = "block";
+    }
+}
+
+async function unbind(openKfId) {
+    if (!confirm("确定解绑该客服账号？")) return;
+    await fetch(`/api/bot/${BOT_ID}/customer/unbind`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+        body: JSON.stringify({open_kfid: openKfId})
+    });
+    location.reload();
+}
+</script>
+{% endblock %}

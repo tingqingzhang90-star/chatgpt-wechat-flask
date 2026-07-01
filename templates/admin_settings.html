@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+{% block title %}系统设置{% endblock %}
+{% block extra_head %}
+<style>
+    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; }
+    .page-header h1 { font-size:22px; }
+
+    .config-section { background:var(--card-bg); border-radius:12px; padding:24px;
+                      margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
+    .config-section h2 { font-size:16px; margin:0 0 4px; }
+    .config-section .section-desc { font-size:13px; color:var(--text-secondary); margin-bottom:16px; }
+    .config-section .section-status { font-size:12px; margin-left:8px; }
+    .config-section .section-status.ok { color:#52c41a; }
+    .config-section .section-status.warn { color:#faad14; }
+
+    .form-group { margin-bottom:14px; }
+    .form-group label { display:block; font-size:13px; font-weight:500; margin-bottom:4px; color:var(--text-primary); }
+    .form-group label .hint { font-weight:400; color:var(--text-muted); font-size:11px; margin-left:4px; }
+    .form-group input, .form-group select { width:100%; max-width:480px; padding:8px 12px;
+        border:1px solid var(--border); border-radius:6px; font-size:13px;
+        background:var(--bg); color:var(--text-primary); }
+    .form-group input:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 2px rgba(74,108,247,.15); }
+
+    .btn { padding:8px 20px; border-radius:6px; font-size:13px; cursor:pointer; border:none; }
+    .btn-primary { background:var(--primary); color:#fff; }
+    .btn-primary:hover { opacity:.9; }
+    .btn-primary:disabled { opacity:.5; cursor:not-allowed; }
+    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+
+    .toast { position:fixed; top:20px; right:20px; padding:12px 24px; border-radius:8px;
+             color:#fff; font-size:14px; z-index:9999; animation:fadeIn .3s; display:none; }
+    .toast.success { background:#52c41a; }
+    .toast.error { background:#ff4d4f; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(-10px);} to{opacity:1;transform:translateY(0);} }
+
+    .callback-box { background:var(--bg); border:1px dashed var(--primary); border-radius:8px;
+                    padding:14px 18px; margin-top:12px; }
+    .callback-box .title-cb { font-size:12px; font-weight:700; color:var(--primary); margin-bottom:6px;
+                               text-transform:uppercase; letter-spacing:.5px; }
+    .callback-box .url-cb { font-family:"SF Mono", "Fira Code", "Consolas", monospace;
+                            font-size:16px; font-weight:600; color:var(--text-primary);
+                            word-break:break-all; padding:6px 0; }
+    .callback-box .url-cb span { color:var(--primary); }
+    .callback-box .copy-btn { font-size:11px; padding:3px 10px; cursor:pointer;
+                              background:var(--primary); color:#fff; border:none;
+                              border-radius:4px; margin-left:8px; }
+    .callback-box .note { font-size:12px; color:var(--text-muted); margin-top:6px; }
+    .callback-box .note code { background:var(--border); padding:1px 5px; border-radius:3px; font-size:11px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>⚙️ 系统设置</h1>
+    <button class="btn btn-primary" onclick="saveAll()">💾 保存全部配置</button>
+</div>
+
+<p style="color:var(--text-secondary);font-size:13px;margin-bottom:24px;">
+    在此配置企业微信和 AI 模型参数，修改后立即生效。环境变量 (.env) 中的值优先级更高。
+</p>
+
+<!-- 企业微信配置 -->
+<div class="config-section">
+    <h2>📡 企业微信配置 <span class="section-status" id="wecom-status"></span></h2>
+    <p class="section-desc">配置企业微信应用的连接信息。获取方式：企业微信管理后台 → 应用管理 → 自建应用</p>
+
+    <div class="form-group">
+        <label>CorpID <span class="hint">企业ID，在「我的企业」页面查看</span></label>
+        <input id="cfg-wecom_corp_id" placeholder="wwxxxxxxxxxxxxxxxxxxxx">
+    </div>
+    <div class="form-group">
+        <label>Token <span class="hint">回调验证 Token，与回调URL配置中的一致</span></label>
+        <input id="cfg-wecom_token" placeholder="随机字符串">
+    </div>
+    <div class="form-group">
+        <label>EncodingAESKey <span class="hint">消息加解密密钥，43位字符</span></label>
+        <input id="cfg-wecom_encoding_aes_key" placeholder="43位随机字符串">
+    </div>
+    <div class="form-group">
+        <label>AgentID <span class="hint">应用 ID</span></label>
+        <input id="cfg-wecom_agent_id" type="number" placeholder="1000002">
+    </div>
+    <div class="form-group">
+        <label>AgentSecret <span class="hint">应用 Secret</span></label>
+        <input id="cfg-wecom_agent_secret" type="password" placeholder="应用 Secret">
+    </div>
+    <div class="form-group">
+        <label>服务端口 <span class="hint">Flask 监听端口，仅开发模式暴露。生产用 nginx 反代则无需对外</span></label>
+        <input id="cfg-wecom_callback_port" type="number" placeholder="8887" oninput="updateCallbackUrl()">
+    </div>
+
+    <div class="callback-box" id="callback-box">
+        <div class="title-cb">📋 企业微信回调 URL（复制到后台「接收消息」配置）</div>
+        <div class="url-cb" id="cb-url">计算中...</div>
+        <div style="display:flex;align-items:center;margin-top:4px;">
+            <button class="copy-btn" onclick="copyCallbackUrl()">📋 复制</button>
+            <span style="font-size:11px;color:var(--text-muted);margin-left:8px;" id="copy-msg"></span>
+        </div>
+        <div class="note">
+            ⚠️ 企业微信要求回调 URL 必须<b>公网可达</b>。本地开发请使用
+            <code>ngrok</code> / <code>frp</code> 等内网穿透工具，或部署到云服务器。
+        </div>
+    </div>
+</div>
+
+<!-- AI 模型配置 -->
+<div class="config-section">
+    <h2>🤖 AI 模型配置</h2>
+    <p class="section-desc">配置 AI 模型连接信息。支持 OpenAI、DeepSeek 和 Qwen（通义千问）</p>
+
+    <div class="form-group">
+        <label>AI 提供商</label>
+        <select id="cfg-ai_provider">
+            <option value="openai">OpenAI</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="qwen">Qwen (通义千问)</option>
+        </select>
+    </div>
+
+    <h3 style="font-size:14px;margin:16px 0 12px;color:var(--text-secondary);">OpenAI 配置</h3>
+    <div class="form-group">
+        <label>API Key</label>
+        <input id="cfg-openai_api_key" type="password" placeholder="sk-...">
+    </div>
+    <div class="form-group">
+        <label>API 地址</label>
+        <input id="cfg-openai_base_url" placeholder="https://api.openai.com/v1">
+    </div>
+    <div class="form-group">
+        <label>模型名称</label>
+        <input id="cfg-openai_model" placeholder="gpt-3.5-turbo">
+    </div>
+    <div class="form-group">
+        <label>最大 Token</label>
+        <input id="cfg-openai_max_token" type="number" placeholder="2000">
+    </div>
+    <div class="form-group">
+        <label>Temperature</label>
+        <input id="cfg-openai_temperature" type="number" step="0.1" min="0" max="2" placeholder="0.8">
+    </div>
+
+    <h3 style="font-size:14px;margin:16px 0 12px;color:var(--text-secondary);">DeepSeek 配置</h3>
+    <div class="form-group">
+        <label>API Key</label>
+        <input id="cfg-deepseek_api_key" type="password" placeholder="sk-...">
+    </div>
+    <div class="form-group">
+        <label>API 地址</label>
+        <input id="cfg-deepseek_base_url" placeholder="https://api.deepseek.com/v1">
+    </div>
+    <div class="form-group">
+        <label>模型名称</label>
+        <input id="cfg-deepseek_model" placeholder="deepseek-chat">
+    </div>
+
+    <h3 style="font-size:14px;margin:16px 0 12px;color:var(--text-secondary);">Qwen (通义千问) 配置 - 阿里云 DashScope</h3>
+    <div class="form-group">
+        <label>API Key <span class="hint">阿里云 DashScope API Key</span></label>
+        <input id="cfg-qwen_api_key" type="password" placeholder="sk-...">
+    </div>
+    <div class="form-group">
+        <label>API 地址</label>
+        <input id="cfg-qwen_base_url" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1">
+    </div>
+    <div class="form-group">
+        <label>模型名称 <span class="hint">qwen-plus / qwen-max / qwen-turbo</span></label>
+        <input id="cfg-qwen_model" placeholder="qwen-plus">
+    </div>
+</div>
+
+<!-- 网络配置 -->
+<div class="config-section">
+    <h2>🌐 网络代理</h2>
+    <p class="section-desc">国内服务器访问 OpenAI 可能需要配置代理</p>
+    <div class="form-group">
+        <label>HTTP 代理</label>
+        <input id="cfg-http_proxy" placeholder="http://127.0.0.1:1080">
+    </div>
+    <div class="form-group">
+        <label>HTTPS 代理</label>
+        <input id="cfg-https_proxy" placeholder="http://127.0.0.1:1080">
+    </div>
+</div>
+
+<div class="toast" id="toast"></div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// 加载配置
+async function loadConfig() {
+    try {
+        const resp = await fetch('/admin/api/admin/config', {
+            headers: { 'Authorization': 'Bearer ' + TOKEN }
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            for (const [key, info] of Object.entries(data.data)) {
+                const el = document.getElementById('cfg-' + key);
+                if (el) el.value = info.value;
+            }
+            checkWeComStatus(data.data);
+        }
+    } catch (e) {
+        showToast('加载配置失败', 'error');
+    }
+}
+
+// 检查企业微信配置状态
+function checkWeComStatus(configs) {
+    const status = document.getElementById('wecom-status');
+    const required = ['wecom_corp_id', 'wecom_token', 'wecom_encoding_aes_key',
+                      'wecom_agent_id', 'wecom_agent_secret'];
+    const ok = required.every(k => configs[k] && configs[k].value);
+    if (ok) {
+        status.className = 'section-status ok';
+        status.textContent = '✅ 已配置';
+    } else {
+        status.className = 'section-status warn';
+        status.textContent = '⚠️ 未完整配置';
+    }
+}
+
+// 保存全部配置
+async function saveAll() {
+    const btn = document.querySelector('.btn-primary');
+    btn.disabled = true;
+    btn.textContent = '保存中...';
+
+    const payload = {};
+    const keys = ['wecom_corp_id','wecom_token','wecom_encoding_aes_key',
+                  'wecom_agent_id','wecom_agent_secret','wecom_callback_port',
+                  'ai_provider','openai_api_key','openai_base_url','openai_model',
+                  'openai_max_token','openai_temperature','deepseek_api_key',
+                  'deepseek_base_url','deepseek_model',
+                  'qwen_api_key','qwen_base_url','qwen_model',
+                  'http_proxy','https_proxy'];
+
+    keys.forEach(k => {
+        const el = document.getElementById('cfg-' + k);
+        if (el) payload[k] = el.value;
+    });
+
+    try {
+        const resp = await fetch('/admin/api/admin/config', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + TOKEN
+            },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            showToast('✅ 配置已保存并生效', 'success');
+            loadConfig();
+        } else {
+            showToast(data.msg || '保存失败', 'error');
+        }
+    } catch (e) {
+        showToast('保存失败: ' + e, 'error');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '💾 保存全部配置';
+    }
+}
+
+function showToast(msg, type) {
+    const toast = document.getElementById('toast');
+    toast.textContent = msg;
+    toast.className = 'toast ' + type;
+    toast.style.display = 'block';
+    setTimeout(() => { toast.style.display = 'none'; }, 3000);
+}
+
+// ── 回调 URL 预览 ──
+
+function getCallbackUrl() {
+    // 直接用当前页面的 origin（域名+端口），这代表你实际暴露给外部的地址
+    // 如果用 nginx/Caddy 反代，origin 就是 https://你的域名（无端口）
+    // 如果直连 Flask 开发端口，origin 就是 http://IP:8887
+    return window.location.origin + '/api/wecom/callback';
+}
+
+function updateCallbackUrl() {
+    const el = document.getElementById('cb-url');
+    if (el) {
+        el.innerHTML = '<span>' + getCallbackUrl() + '</span>';
+    }
+}
+
+function copyCallbackUrl() {
+    const url = getCallbackUrl();
+    navigator.clipboard.writeText(url).then(() => {
+        const msg = document.getElementById('copy-msg');
+        msg.textContent = '✅ 已复制';
+        setTimeout(() => { msg.textContent = ''; }, 2000);
+    }).catch(() => {
+        // 降级方案：手动选中
+        const el = document.getElementById('cb-url');
+        const range = document.createRange();
+        range.selectNode(el);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+        document.execCommand('copy');
+    });
+}
+
+// 页面加载后更新
+loadConfig();
+setTimeout(updateCallbackUrl, 300);
+</script>
+{% endblock %}

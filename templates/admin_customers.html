@@ -1,0 +1,292 @@
+{% extends "base.html" %}
+{% block title %}客服管理{% endblock %}
+{% block extra_head %}
+<style>
+    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; }
+    .page-header h1 { font-size:22px; }
+
+    .info-bar { background:var(--card-bg); border-radius:12px; padding:16px 24px;
+                margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04);
+                display:flex; align-items:center; gap:16px; }
+    .info-bar .badge { background:var(--primary); color:#fff; padding:2px 10px;
+                       border-radius:12px; font-size:12px; }
+    .info-bar .info-text { font-size:13px; color:var(--text-secondary); }
+
+    .section { background:var(--card-bg); border-radius:12px; padding:24px;
+               margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
+    .section h2 { font-size:16px; margin:0 0 16px; }
+
+    table { width:100%; border-collapse:collapse; }
+    th, td { text-align:left; padding:12px; font-size:13px; border-bottom:1px solid var(--border); }
+    th { font-weight:500; color:var(--text-secondary); }
+    .empty-state { text-align:center; padding:40px 0; color:var(--text-secondary); font-size:14px; }
+
+    .btn { padding:6px 16px; border-radius:6px; font-size:13px; cursor:pointer; border:none; }
+    .btn-primary { background:var(--primary); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+    .btn-sm { padding:4px 12px; font-size:12px; }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+
+    .toast { position:fixed; top:20px; right:20px; padding:12px 24px; border-radius:8px;
+             color:#fff; font-size:14px; z-index:9999; animation:fadeIn .3s; display:none; }
+    .toast.success { background:#52c41a; }
+    .toast.error { background:#ff4d4f; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(-10px);} to{opacity:1;transform:translateY(0);} }
+
+    .binding-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+    .binding-row .kf-name { font-weight:500; }
+    .binding-row .kf-id { color:var(--text-muted); font-size:12px; font-family:monospace; }
+
+    .modal-overlay { display:none; position:fixed; top:0;left:0;right:0;bottom:0;
+                     background:rgba(0,0,0,.4); z-index:9990; justify-content:center; align-items:center; }
+    .modal-overlay.active { display:flex; }
+    .modal { background:var(--card-bg); border-radius:12px; padding:24px 28px; min-width:380px;
+             max-width:480px; box-shadow:0 8px 32px rgba(0,0,0,.15); }
+    .modal h3 { margin:0 0 16px; font-size:16px; }
+    .modal .form-group { margin-bottom:12px; }
+    .modal .form-group label { display:block; font-size:13px; margin-bottom:4px; }
+    .modal .form-group select, .modal .form-group input { width:100%; padding:8px 12px;
+        border:1px solid var(--border); border-radius:6px; font-size:13px;
+        background:var(--bg); color:var(--text-primary); }
+    .modal .modal-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>💬 客服账号管理</h1>
+    <div style="display:flex;gap:8px;">
+        <button class="btn btn-primary" onclick="fetchCustomers()">🔄 同步客服列表</button>
+        <button class="btn btn-outline" onclick="showBindModal()">🔗 绑定Bot</button>
+    </div>
+</div>
+
+<div class="info-bar">
+    <span class="badge">说明</span>
+    <span class="info-text">
+        步骤：① 完成系统设置中的企业微信配置 → ② 点击「同步客服列表」获取客服账号 →
+        ③ 将客服账号绑定到 Bot → ④ 外部微信用户即可通过客服号与AI对话
+    </span>
+</div>
+
+<!-- 客服账号列表 -->
+<div class="section">
+    <h2>📋 企业微信客服账号</h2>
+    <div id="customer-list">
+        <div class="empty-state">点击「同步客服列表」从企业微信获取客服账号</div>
+    </div>
+</div>
+
+<!-- 已绑定关系 -->
+<div class="section">
+    <h2>🔗 Bot 绑定关系</h2>
+    <div id="bindings-list">
+        <div class="empty-state">暂无绑定</div>
+    </div>
+</div>
+
+<!-- 绑定模态框 -->
+<div class="modal-overlay" id="bind-modal">
+    <div class="modal">
+        <h3>绑定客服到 Bot</h3>
+        <div class="form-group">
+            <label>选择 Bot</label>
+            <select id="bind-bot-select"></select>
+        </div>
+        <div class="form-group">
+            <label>客服账号 OpenKfID</label>
+            <input id="bind-kfid" placeholder="从下方客服列表复制 OpenKfID">
+        </div>
+        <div class="modal-actions">
+            <button class="btn btn-outline" onclick="closeBindModal()">取消</button>
+            <button class="btn btn-primary" onclick="doBind()">确认绑定</button>
+        </div>
+    </div>
+</div>
+
+<div class="toast" id="toast"></div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let customerList = [];
+
+// 同步客服列表
+async function fetchCustomers() {
+    const btn = event.target;
+    btn.disabled = true;
+    btn.textContent = '同步中...';
+    try {
+        const resp = await fetch('/admin/api/admin/customers/fetch', {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + TOKEN }
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            customerList = data.data.list || [];
+            renderCustomerList();
+            showToast('✅ 同步成功，共 ' + customerList.length + ' 个客服', 'success');
+        } else {
+            showToast('同步失败: ' + (data.msg || '请确认企业微信配置正确'), 'error');
+        }
+    } catch (e) {
+        showToast('请求失败: ' + e, 'error');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '🔄 同步客服列表';
+    }
+}
+
+// 渲染客服列表
+function renderCustomerList() {
+    const container = document.getElementById('customer-list');
+    if (customerList.length === 0) {
+        container.innerHTML = '<div class="empty-state">暂无客服账号，请确认企业微信配置并点击同步</div>';
+        return;
+    }
+    let html = '<table><thead><tr><th>客服名称</th><th>OpenKfID</th><th>操作</th></tr></thead><tbody>';
+    customerList.forEach(c => {
+        html += `<tr>
+            <td>${esc(c.name || '-')}</td>
+            <td style="font-family:monospace;font-size:12px;">${esc(c.open_kfid)}</td>
+            <td>
+                <button class="btn btn-sm btn-outline" onclick="quickBind('${esc(c.open_kfid)}')">快速绑定</button>
+            </td>
+        </tr>`;
+    });
+    html += '</tbody></table>';
+    container.innerHTML = html;
+}
+
+// 加载绑定关系
+async function loadBindings() {
+    try {
+        const resp = await fetch('/admin/api/admin/customers', {
+            headers: { 'Authorization': 'Bearer ' + TOKEN }
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            renderBindings(data.data.list || []);
+        }
+    } catch (e) {}
+}
+
+// 渲染绑定关系
+function renderBindings(bindings) {
+    const container = document.getElementById('bindings-list');
+    if (bindings.length === 0) {
+        container.innerHTML = '<div class="empty-state">暂无绑定关系</div>';
+        return;
+    }
+    let html = '<table><thead><tr><th>Bot</th><th>OpenKfID</th><th>绑定时间</th><th>操作</th></tr></thead><tbody>';
+    bindings.forEach(b => {
+        html += `<tr>
+            <td><strong>${esc(b.bot_name || 'Bot #'+b.bot_id)}</strong></td>
+            <td style="font-family:monospace;font-size:12px;">${esc(b.open_kfid)}</td>
+            <td>${b.created_at ? new Date(b.created_at).toLocaleString() : '-'}</td>
+            <td><button class="btn btn-sm btn-outline" onclick="unbind(${b.bot_id},'${esc(b.open_kfid)}')">解绑</button></td>
+        </tr>`;
+    });
+    html += '</tbody></table>';
+    container.innerHTML = html;
+}
+
+// 加载 Bot 列表到选择框
+async function loadBotSelect() {
+    try {
+        const resp = await fetch('/api/bot/list', {
+            headers: { 'Authorization': 'Bearer ' + TOKEN }
+        });
+        const data = await resp.json();
+        const select = document.getElementById('bind-bot-select');
+        select.innerHTML = '';
+        if (data.code === 0 && data.data.list) {
+            data.data.list.forEach(b => {
+                select.innerHTML += `<option value="${b.id}">${esc(b.name)} (${b.model_type})</option>`;
+            });
+        }
+    } catch (e) {}
+}
+
+// 模态框
+function showBindModal(kfid = '') {
+    document.getElementById('bind-modal').classList.add('active');
+    document.getElementById('bind-kfid').value = kfid;
+    loadBotSelect();
+}
+
+function closeBindModal() {
+    document.getElementById('bind-modal').classList.remove('active');
+}
+
+function quickBind(kfid) {
+    showBindModal(kfid);
+}
+
+// 执行绑定
+async function doBind() {
+    const botId = document.getElementById('bind-bot-select').value;
+    const kfid = document.getElementById('bind-kfid').value.trim();
+    if (!botId || !kfid) {
+        showToast('请选择 Bot 并输入客服账号', 'error');
+        return;
+    }
+    try {
+        const resp = await fetch('/api/bot/' + botId + '/customer/bind', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + TOKEN
+            },
+            body: JSON.stringify({ open_kfid: kfid })
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            showToast('✅ 绑定成功', 'success');
+            closeBindModal();
+            loadBindings();
+        } else {
+            showToast(data.msg || '绑定失败', 'error');
+        }
+    } catch (e) {
+        showToast('请求失败', 'error');
+    }
+}
+
+// 解绑
+async function unbind(botId, kfid) {
+    if (!confirm('确定要解绑 Bot #' + botId + ' 与客服 ' + kfid + ' 吗？')) return;
+    try {
+        const resp = await fetch('/api/bot/' + botId + '/customer/unbind', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + TOKEN
+            },
+            body: JSON.stringify({ open_kfid: kfid })
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            showToast('✅ 解绑成功', 'success');
+            loadBindings();
+        } else {
+            showToast(data.msg || '解绑失败', 'error');
+        }
+    } catch (e) {
+        showToast('请求失败', 'error');
+    }
+}
+
+function showToast(msg, type) {
+    const toast = document.getElementById('toast');
+    toast.textContent = msg;
+    toast.className = 'toast ' + type;
+    toast.style.display = 'block';
+    setTimeout(() => { toast.style.display = 'none'; }, 3000);
+}
+
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+loadBindings();
+</script>
+{% endblock %}

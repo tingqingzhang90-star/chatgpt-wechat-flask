@@ -1,0 +1,14 @@
+flask==3.1.0
+flask-sqlalchemy==3.1.1
+flask-jwt-extended==4.7.1
+flask-login==0.6.3
+flask-wtf==1.2.2
+flask-cors==5.0.1
+sqlalchemy==2.0.36
+bcrypt==4.2.1
+openai==1.68.2
+requests==2.32.3
+pycryptodome==3.21.0
+xmltodict==0.14.2
+gunicorn==23.0.0
+python-dotenv==1.0.1
