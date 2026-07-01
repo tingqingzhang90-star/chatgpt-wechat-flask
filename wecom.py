@@ -251,17 +251,95 @@ class WeComClient:
             logger.error(f"Sync customer messages failed: {e}")
             return {"errcode": -1, "errmsg": str(e)}
 
+    def get_service_state(self, open_kfid: str, customer_id: str) -> int:
+        """获取客服会话状态 POST cgi-bin/kf/service_state/get
+        返回: 0=未处理 1=智能助手接待 2=待接入池 3=人工接待 4=已结束
+        """
+        try:
+            token = self.get_access_token()
+        except Exception as e:
+            logger.error(f"get_service_state: get_access_token failed: {e}")
+            return -1
+
+        url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/service_state/get?access_token={token}"
+        payload = {"open_kfid": open_kfid, "external_userid": customer_id}
+        try:
+            resp = requests.post(url, json=payload, timeout=10).json()
+            if resp.get("errcode") == 0:
+                return int(resp.get("service_state", -1))
+            logger.error(f"Get service_state error: {resp}")
+            return -1
+        except Exception as e:
+            logger.error(f"Get service_state failed: {e}")
+            return -1
+
+    def transfer_service_state(self, open_kfid: str, customer_id: str,
+                                service_state: int) -> bool:
+        """变更客服会话状态 POST cgi-bin/kf/service_state/trans
+        service_state: 1=由智能助手接待 2=待接入池 3=人工接待
+        """
+        try:
+            token = self.get_access_token()
+        except Exception as e:
+            logger.error(f"transfer_service_state: get_access_token failed: {e}")
+            return False
+
+        url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/service_state/trans?access_token={token}"
+        payload = {
+            "open_kfid": open_kfid,
+            "external_userid": customer_id,
+            "service_state": service_state,
+        }
+        try:
+            resp = requests.post(url, json=payload, timeout=10).json()
+            if resp.get("errcode") == 0:
+                return True
+            logger.error(f"Transfer service_state error: {resp}")
+            return False
+        except Exception as e:
+            logger.error(f"Transfer service_state failed: {e}")
+            return False
+
+    def ensure_ai_service_state(self, open_kfid: str, customer_id: str) -> bool:
+        """确保会话处于"由智能助手接待"(state=1)状态，否则尝试变更
+        send_msg 仅在 state=0(未处理) 或 state=1(智能助手) 时可用
+        """
+        state = self.get_service_state(open_kfid, customer_id)
+        logger.info(f"会话状态: service_state={state}, "
+                     f"customer={customer_id}, kf={open_kfid}")
+
+        if state == 1:
+            return True  # 已是智能助手接待
+        if state == 0:
+            # 未处理 → 转为智能助手接待
+            logger.info("会话未处理，转接给智能助手...")
+            return self.transfer_service_state(open_kfid, customer_id, 1)
+        if state in (2, 3):
+            # 待接入池/人工接待 → 尝试转回智能助手
+            logger.info(f"会话处于 state={state}，尝试转接给智能助手...")
+            return self.transfer_service_state(open_kfid, customer_id, 1)
+        if state == 4:
+            logger.warning("会话已结束，需客户重新发消息才能回复")
+            return False
+        logger.warning(f"未知会话状态: {state}")
+        return False
+
     def send_customer_text_message(self, open_kfid: str, customer_id: str,
                                     content: str, msgid: str = "") -> bool:
         """
         发送客服文本消息给外部微信用户
         POST cgi-bin/kf/send_msg
+        注意: msgid 参数已移除（原 Go 项目不传 msgid，且 send_msg 的 msgid
+        是去重ID而非客户消息ID，误传会导致问题）
         """
         try:
             token = self.get_access_token()
         except Exception as e:
             logger.error(f"Send customer msg: get_access_token failed: {e}")
             return False
+
+        # 确保会话状态允许 API 发送消息（state=0 或 1）
+        self.ensure_ai_service_state(open_kfid, customer_id)
 
         url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/send_msg?access_token={token}"
 
@@ -273,9 +351,6 @@ class WeComClient:
                 "msgtype": "text",
                 "text": {"content": chunk},
             }
-            # 带上用户消息的 msgid，帮助企业微信关联会话状态
-            if msgid:
-                payload["msgid"] = msgid
             try:
                 resp = requests.post(url, json=payload, timeout=10).json()
                 if resp.get("errcode") != 0:
