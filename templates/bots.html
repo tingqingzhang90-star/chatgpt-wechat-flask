@@ -5,7 +5,7 @@
     .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; }
     .page-header h1 { font-size:24px; }
     .bot-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:16px; }
-    .bot-card { background:var(--card-bg); padding:24px; border-radius:12px;
+    .bot-card { background:var(--bg-card); padding:24px; border-radius:12px;
                 box-shadow:0 2px 12px rgba(0,0,0,.04); transition:transform .2s; position:relative; }
     .bot-card:hover { transform:translateY(-2px); }
     .bot-card h3 { margin:0 0 8px; font-size:17px; }
@@ -20,27 +20,27 @@
     .bot-card .actions { display:flex; gap:8px; }
     .btn { padding:6px 16px; border-radius:6px; font-size:13px; cursor:pointer; text-decoration:none;
            border:none; display:inline-block; }
-    .btn-primary { background:var(--primary); color:#fff; }
-    .btn-danger { background:var(--danger); color:#fff; }
-    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+    .btn-primary { background:var(--color-primary); color:#fff; }
+    .btn-danger { background:var(--color-danger); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border-color); color:var(--text-primary); }
     .btn-sm { padding:4px 12px; font-size:12px; }
-    .create-card { border:2px dashed var(--border); display:flex; justify-content:center;
+    .create-card { border:2px dashed var(--border-color); display:flex; justify-content:center;
                    align-items:center; min-height:200px; cursor:pointer;
-                   background:var(--card-bg); border-radius:12px; transition:all .2s; }
-    .create-card:hover { border-color:var(--primary); background:#f8faff; }
+                   background:var(--bg-card); border-radius:12px; transition:all .2s; }
+    .create-card:hover { border-color:var(--color-primary); background:#f8faff; }
     .create-card .create-inner { text-align:center; color:var(--text-secondary); }
     .create-card .create-inner .icon { font-size:40px; margin-bottom:8px; }
     .modal-overlay { display:none; position:fixed; top:0; left:0; right:0; bottom:0;
                      background:rgba(0,0,0,.4); z-index:100; justify-content:center; align-items:flex-start;
                      padding-top:60px; }
     .modal-overlay.active { display:flex; }
-    .modal { background:var(--card-bg); padding:32px; border-radius:14px; width:480px;
+    .modal { background:var(--bg-card); padding:32px; border-radius:14px; width:480px;
              box-shadow:0 8px 32px rgba(0,0,0,.12); }
     .modal h2 { margin:0 0 24px; font-size:20px; }
     .form-group { margin-bottom:18px; }
     .form-group label { display:block; margin-bottom:6px; font-weight:500; font-size:14px; }
     .form-group input, .form-group textarea, .form-group select { width:100%; padding:10px 14px;
-            border:1px solid var(--border); border-radius:8px; font-size:14px; box-sizing:border-box; }
+            border:1px solid var(--border-color); border-radius:8px; font-size:14px; box-sizing:border-box; }
     .form-group textarea { resize:vertical; min-height:80px; }
     .modal-actions { display:flex; gap:10px; justify-content:flex-end; margin-top:24px; }
     .empty-state { text-align:center; padding:80px 0; color:var(--text-secondary); }
@@ -49,7 +49,7 @@
 {% endblock %}
 {% block content %}
 <div class="page-header">
-    <h1>🤖 机器人管理</h1>
+    <h1><i class="fa-solid fa-robot"></i> 机器人管理</h1>
     <button class="btn btn-primary" onclick="openCreateModal()">+ 新建机器人</button>
 </div>
 
@@ -72,7 +72,7 @@
         </div>
         <div class="meta">更新于 {{ bot.updated_at.strftime('%Y-%m-%d %H:%M') }}</div>
         <div class="actions">
-            <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary btn-sm">💬</a>
+            <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary btn-sm"><i class="fa-solid fa-comments"></i></a>
             <a href="/bot/{{ bot.id }}" class="btn btn-outline btn-sm">设置</a>
             <button class="btn btn-danger btn-sm" onclick="deleteBot({{ bot.id }})">删除</button>
         </div>
@@ -87,7 +87,7 @@
 </div>
 {% else %}
 <div class="empty-state">
-    <div class="icon">🤖</div>
+    <div class="icon"><i class="fa-solid fa-robot"></i></div>
     <p>还没有机器人</p>
     <button class="btn btn-primary" onclick="openCreateModal()" style="margin-top:16px;">+ 创建第一个机器人</button>
 </div>

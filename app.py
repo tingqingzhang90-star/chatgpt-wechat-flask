@@ -36,19 +36,51 @@ def create_app():
     from blueprints.auth_bp import auth_bp
     from blueprints.bot_bp import bot_bp
     from blueprints.admin_bp import admin_bp
+    from blueprints.kefu_bp import kefu_bp
     from wecom import wecom_bp
 
     app.register_blueprint(auth_bp, url_prefix="/auth")
     app.register_blueprint(bot_bp)
     app.register_blueprint(wecom_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(kefu_bp)
 
     # 创建数据库表 + 初始化模板
     with app.app_context():
         db.create_all()
+        _migrate_schema()
         _init_prompt_templates()
 
+    # 启动超时会话检查后台线程
+    from wecom import start_session_timeout_checker
+    start_session_timeout_checker(app)
+
     return app
+
+
+def _migrate_schema():
+    """简单的数据库迁移：检查并添加缺失的列（SQLite 不支持 ALTER TABLE IF NOT EXISTS）"""
+    from sqlalchemy import inspect, text
+    inspector = inspect(db.engine)
+
+    # Bot 表新增字段
+    bot_columns = {c["name"] for c in inspector.get_columns("bot")}
+    new_bot_cols = {
+        "enable_human_transfer": "BOOLEAN DEFAULT 0",
+        "human_transfer_keywords": "TEXT DEFAULT ''",
+        "human_servicer_userid": "VARCHAR(200) DEFAULT ''",
+        "enable_knowledge_base": "BOOLEAN DEFAULT 0",
+        "knowledge_top_k": "INTEGER DEFAULT 3",
+        "intent_rules_text": "TEXT DEFAULT ''",
+    }
+    for col, col_def in new_bot_cols.items():
+        if col not in bot_columns:
+            try:
+                db.session.execute(text(f"ALTER TABLE bot ADD COLUMN {col} {col_def}"))
+                logger.info(f"已添加列: bot.{col}")
+            except Exception as e:
+                logger.warning(f"添加列 bot.{col} 失败: {e}")
+    db.session.commit()
 
 
 def _init_prompt_templates():

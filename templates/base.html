@@ -1,45 +1,240 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI助手后台 - {% block title %}首页{% endblock %}</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="/static/style.css">
     {% block extra_head %}{% endblock %}
 </head>
 <body>
-    <nav class="navbar">
-        <div class="nav-container">
-            <a href="/" class="nav-brand">🤖 AI助手后台</a>
-            <div class="nav-links">
-                {% if current_user.is_authenticated %}
-                <a href="/" class="nav-link">仪表盘</a>
-                <a href="/bots" class="nav-link">机器人管理</a>
-                <a href="/admin/settings" class="nav-link">系统设置</a>
-                <a href="/admin/customers" class="nav-link">客服管理</a>
-                <a href="/auth/logout" class="nav-link nav-logout">退出</a>
-                <span class="nav-user">{{ current_user.email }}</span>
-                {% endif %}
-            </div>
-        </div>
-    </nav>
+    {% if current_user.is_authenticated %}
 
-    <main class="main-container">
+    {# ============ 侧边栏布局 ============ #}
+    <div class="app-layout">
+
+        <!-- 侧边栏 -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <a href="/" class="sidebar-brand">
+                    <span class="brand-icon"><i class="fa-solid fa-robot"></i></span>
+                    <span class="brand-text">AI助手后台</span>
+                </a>
+                <button class="sidebar-toggle" id="sidebar-toggle" title="折叠侧边栏">
+                    <i class="fa-solid fa-bars"></i>
+                </button>
+            </div>
+
+            <nav class="sidebar-nav">
+                <!-- 主导航 -->
+                <div class="nav-group">
+                    <div class="nav-group-title">主导航</div>
+                    <a href="/" class="nav-item {{ 'active' if request.path == '/' }}">
+                        <span class="nav-icon"><i class="fa-solid fa-gauge-high"></i></span>
+                        <span class="nav-label">仪表盘</span>
+                    </a>
+                    <a href="/bots" class="nav-item {{ 'active' if request.path == '/bots' }}">
+                        <span class="nav-icon"><i class="fa-solid fa-robot"></i></span>
+                        <span class="nav-label">机器人管理</span>
+                    </a>
+                </div>
+
+                <!-- 系统管理 -->
+                <div class="nav-group">
+                    <div class="nav-group-title">客服工作台</div>
+                    <a href="/kefu" class="nav-item {{ 'active' if request.path == '/kefu' }}">
+                        <span class="nav-icon"><i class="fa-solid fa-headset"></i></span>
+                        <span class="nav-label">网页客服端</span>
+                    </a>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-title">系统管理</div>
+                    <a href="/admin/settings" class="nav-item {{ 'active' if request.path == '/admin/settings' }}">
+                        <span class="nav-icon"><i class="fa-solid fa-gear"></i></span>
+                        <span class="nav-label">系统设置</span>
+                    </a>
+                    <a href="/admin/customers" class="nav-item {{ 'active' if request.path == '/admin/customers' }}">
+                        <span class="nav-icon"><i class="fa-solid fa-users-gear"></i></span>
+                        <span class="nav-label">客服管理</span>
+                    </a>
+                </div>
+
+                {# Bot子页导航（仅在 bot 相关页面显示） #}
+                {% if request.path.startswith('/bot/') %}
+                <div class="nav-group">
+                    <div class="nav-group-title">当前 Bot</div>
+                    <a href="{{ request.path.split('/chat')[0].split('/knowledge')[0] }}"
+                       class="nav-item {{ 'active' if not '/chat' in request.path and not '/knowledge' in request.path }}">
+                        <span class="nav-icon"><i class="fa-solid fa-sliders"></i></span>
+                        <span class="nav-label">Bot 设置</span>
+                    </a>
+                    <a href="{{ request.path.split('/chat')[0].split('/knowledge')[0] }}/chat"
+                       class="nav-item {{ 'active' if '/chat' in request.path }}">
+                        <span class="nav-icon"><i class="fa-solid fa-comments"></i></span>
+                        <span class="nav-label">对话测试</span>
+                    </a>
+                    <a href="{{ request.path.split('/chat')[0].split('/knowledge')[0] }}/knowledge"
+                       class="nav-item {{ 'active' if '/knowledge' in request.path }}">
+                        <span class="nav-icon"><i class="fa-solid fa-book"></i></span>
+                        <span class="nav-label">知识库</span>
+                    </a>
+                </div>
+                {% endif %}
+            </nav>
+
+            <div class="sidebar-footer">
+                <a href="/auth/logout" class="nav-item" style="color: var(--color-danger);">
+                    <span class="nav-icon"><i class="fa-solid fa-right-from-bracket"></i></span>
+                    <span class="nav-label">退出登录</span>
+                </a>
+            </div>
+        </aside>
+
+        <!-- 移动端遮罩 -->
+        <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+        <!-- 顶部状态栏 -->
+        <header class="topbar" id="topbar">
+            <div class="topbar-left">
+                <button class="topbar-btn" id="mobile-sidebar-toggle" title="菜单">
+                    <i class="fa-solid fa-bars"></i>
+                </button>
+                <span class="topbar-title">{% block page_title %}{{ self.title() }}{% endblock %}</span>
+            </div>
+            <div class="topbar-right">
+                <button class="theme-toggle" id="theme-toggle" title="切换主题">
+                    <i class="fa-solid fa-moon" id="theme-icon"></i>
+                </button>
+                <span class="topbar-user"><i class="fa-solid fa-circle-user"></i> {{ current_user.email }}</span>
+            </div>
+        </header>
+
+        <!-- 主内容区 -->
+        <main class="main-content" id="main-content">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="flash-messages">
+                {% for category, message in messages %}
+                <div class="flash flash-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% endwith %}
+
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+
+    {% else %}
+
+    {# ============ 未登录：极简布局（Login/Register） ============ #}
+    <div class="auth-page">
         {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
-        <div class="flash-messages">
+        <div class="flash-messages" style="position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:500;min-width:300px;">
             {% for category, message in messages %}
             <div class="flash flash-{{ category }}">{{ message }}</div>
             {% endfor %}
         </div>
         {% endif %}
         {% endwith %}
+        {% block auth_content %}{% endblock %}
+    </div>
 
-        {% block content %}{% endblock %}
-    </main>
+    {% endif %}
 
     <script>
         const TOKEN = localStorage.getItem("access_token") || "";
+
+        // ── 主题管理 ──
+        (function() {
+            const html = document.documentElement;
+            const saved = localStorage.getItem("theme") || "light";
+            html.setAttribute("data-theme", saved);
+            updateThemeIcon(saved);
+
+            document.addEventListener("DOMContentLoaded", function() {
+                const toggle = document.getElementById("theme-toggle");
+                if (toggle) {
+                    toggle.addEventListener("click", function() {
+                        const current = html.getAttribute("data-theme");
+                        const next = current === "dark" ? "light" : "dark";
+                        html.setAttribute("data-theme", next);
+                        localStorage.setItem("theme", next);
+                        updateThemeIcon(next);
+                    });
+                }
+            });
+
+            function updateThemeIcon(theme) {
+                const icon = document.getElementById("theme-icon");
+                if (icon) {
+                    icon.className = theme === "dark"
+                        ? "fa-solid fa-sun"
+                        : "fa-solid fa-moon";
+                }
+            }
+        })();
+
+        // ── 侧边栏管理 ──
+        (function() {
+            document.addEventListener("DOMContentLoaded", function() {
+                const sidebar = document.getElementById("sidebar");
+                const overlay = document.getElementById("sidebar-overlay");
+                const desktopToggle = document.getElementById("sidebar-toggle");
+                const mobileToggle = document.getElementById("mobile-sidebar-toggle");
+
+                if (!sidebar) return;
+
+                // 从 localStorage 读取折叠状态
+                const saved = localStorage.getItem("sidebar-collapsed");
+                if (saved === "true" && window.innerWidth > 1024) {
+                    sidebar.classList.add("collapsed");
+                }
+
+                // 桌面端折叠按钮
+                if (desktopToggle) {
+                    desktopToggle.addEventListener("click", function(e) {
+                        e.stopPropagation();
+                        if (window.innerWidth <= 1024) {
+                            // 移动端：打开/关闭侧边栏
+                            sidebar.classList.toggle("mobile-open");
+                            overlay.classList.toggle("show");
+                        } else {
+                            // 桌面端：折叠/展开
+                            sidebar.classList.toggle("collapsed");
+                            localStorage.setItem("sidebar-collapsed", sidebar.classList.contains("collapsed"));
+                        }
+                    });
+                }
+
+                // 移动端菜单按钮
+                if (mobileToggle) {
+                    mobileToggle.addEventListener("click", function() {
+                        sidebar.classList.toggle("mobile-open");
+                        overlay.classList.toggle("show");
+                    });
+                }
+
+                // 点击遮罩关闭
+                if (overlay) {
+                    overlay.addEventListener("click", function() {
+                        sidebar.classList.remove("mobile-open");
+                        overlay.classList.remove("show");
+                    });
+                }
+
+                // 窗口大小变化时重置移动端状态
+                window.addEventListener("resize", function() {
+                    if (window.innerWidth > 1024) {
+                        sidebar.classList.remove("mobile-open");
+                        if (overlay) overlay.classList.remove("show");
+                    }
+                });
+            });
+        })();
     </script>
     {% block extra_scripts %}{% endblock %}
 </body>

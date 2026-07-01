@@ -5,7 +5,7 @@
     .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; }
     .page-header h1 { font-size:22px; }
 
-    .config-section { background:var(--card-bg); border-radius:12px; padding:24px;
+    .config-section { background:var(--bg-card); border-radius:12px; padding:24px;
                       margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
     .config-section h2 { font-size:16px; margin:0 0 4px; }
     .config-section .section-desc { font-size:13px; color:var(--text-secondary); margin-bottom:16px; }
@@ -17,15 +17,15 @@
     .form-group label { display:block; font-size:13px; font-weight:500; margin-bottom:4px; color:var(--text-primary); }
     .form-group label .hint { font-weight:400; color:var(--text-muted); font-size:11px; margin-left:4px; }
     .form-group input, .form-group select { width:100%; max-width:480px; padding:8px 12px;
-        border:1px solid var(--border); border-radius:6px; font-size:13px;
+        border:1px solid var(--border-color); border-radius:6px; font-size:13px;
         background:var(--bg); color:var(--text-primary); }
-    .form-group input:focus { outline:none; border-color:var(--primary); box-shadow:0 0 0 2px rgba(74,108,247,.15); }
+    .form-group input:focus { outline:none; border-color:var(--color-primary); box-shadow:0 0 0 2px rgba(74,108,247,.15); }
 
     .btn { padding:8px 20px; border-radius:6px; font-size:13px; cursor:pointer; border:none; }
-    .btn-primary { background:var(--primary); color:#fff; }
+    .btn-primary { background:var(--color-primary); color:#fff; }
     .btn-primary:hover { opacity:.9; }
     .btn-primary:disabled { opacity:.5; cursor:not-allowed; }
-    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+    .btn-outline { background:transparent; border:1px solid var(--border-color); color:var(--text-primary); }
 
     .toast { position:fixed; top:20px; right:20px; padding:12px 24px; border-radius:8px;
              color:#fff; font-size:14px; z-index:9999; animation:fadeIn .3s; display:none; }
@@ -33,25 +33,25 @@
     .toast.error { background:#ff4d4f; }
     @keyframes fadeIn { from{opacity:0;transform:translateY(-10px);} to{opacity:1;transform:translateY(0);} }
 
-    .callback-box { background:var(--bg); border:1px dashed var(--primary); border-radius:8px;
+    .callback-box { background:var(--bg); border:1px dashed var(--color-primary); border-radius:8px;
                     padding:14px 18px; margin-top:12px; }
-    .callback-box .title-cb { font-size:12px; font-weight:700; color:var(--primary); margin-bottom:6px;
+    .callback-box .title-cb { font-size:12px; font-weight:700; color:var(--color-primary); margin-bottom:6px;
                                text-transform:uppercase; letter-spacing:.5px; }
     .callback-box .url-cb { font-family:"SF Mono", "Fira Code", "Consolas", monospace;
                             font-size:16px; font-weight:600; color:var(--text-primary);
                             word-break:break-all; padding:6px 0; }
-    .callback-box .url-cb span { color:var(--primary); }
+    .callback-box .url-cb span { color:var(--color-primary); }
     .callback-box .copy-btn { font-size:11px; padding:3px 10px; cursor:pointer;
-                              background:var(--primary); color:#fff; border:none;
+                              background:var(--color-primary); color:#fff; border:none;
                               border-radius:4px; margin-left:8px; }
     .callback-box .note { font-size:12px; color:var(--text-muted); margin-top:6px; }
-    .callback-box .note code { background:var(--border); padding:1px 5px; border-radius:3px; font-size:11px; }
+    .callback-box .note code { background:var(--border-color); padding:1px 5px; border-radius:3px; font-size:11px; }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="page-header">
-    <h1>⚙️ 系统设置</h1>
+    <h1><i class="fa-solid fa-gear"></i> 系统设置</h1>
     <button class="btn btn-primary" onclick="saveAll()">💾 保存全部配置</button>
 </div>
 
@@ -61,7 +61,7 @@
 
 <!-- 企业微信配置 -->
 <div class="config-section">
-    <h2>📡 企业微信配置 <span class="section-status" id="wecom-status"></span></h2>
+    <h2><i class="fa-solid fa-satellite-dish"></i> 企业微信配置 <span class="section-status" id="wecom-status"></span></h2>
     <p class="section-desc">配置企业微信应用的连接信息。获取方式：企业微信管理后台 → 应用管理 → 自建应用</p>
 
     <div class="form-group">
@@ -90,14 +90,14 @@
     </div>
 
     <div class="callback-box" id="callback-box">
-        <div class="title-cb">📋 企业微信回调 URL（复制到后台「接收消息」配置）</div>
+        <div class="title-cb"><i class="fa-solid fa-list-check"></i> 企业微信回调 URL（复制到后台「接收消息」配置）</div>
         <div class="url-cb" id="cb-url">计算中...</div>
         <div style="display:flex;align-items:center;margin-top:4px;">
-            <button class="copy-btn" onclick="copyCallbackUrl()">📋 复制</button>
+            <button class="copy-btn" onclick="copyCallbackUrl()"><i class="fa-solid fa-list-check"></i> 复制</button>
             <span style="font-size:11px;color:var(--text-muted);margin-left:8px;" id="copy-msg"></span>
         </div>
         <div class="note">
-            ⚠️ 企业微信要求回调 URL 必须<b>公网可达</b>。本地开发请使用
+            <i class="fa-solid fa-triangle-exclamation"></i> 企业微信要求回调 URL 必须<b>公网可达</b>。本地开发请使用
             <code>ngrok</code> / <code>frp</code> 等内网穿透工具，或部署到云服务器。
         </div>
     </div>
@@ -105,7 +105,7 @@
 
 <!-- AI 模型配置 -->
 <div class="config-section">
-    <h2>🤖 AI 模型配置</h2>
+    <h2><i class="fa-solid fa-robot"></i> AI 模型配置</h2>
     <p class="section-desc">配置 AI 模型连接信息。支持 OpenAI、DeepSeek 和 Qwen（通义千问）</p>
 
     <div class="form-group">
@@ -182,6 +182,20 @@
     </div>
 </div>
 
+<!-- 客服会话配置 -->
+<div class="config-section">
+    <h2><i class="fa-solid fa-comments"></i> 客服会话管理</h2>
+    <p class="section-desc">转人工后，客户长时间无响应时自动结束会话，释放客服资源</p>
+    <div class="form-group">
+        <label>空闲超时时间（分钟） <span class="hint">转人工后客户无回复超过此时间，自动结束会话并发送提示。默认30分钟</span></label>
+        <input id="cfg-session_idle_timeout_minutes" type="number" min="1" max="1440" placeholder="30">
+    </div>
+    <div class="form-group">
+        <label>检查间隔（秒） <span class="hint">后台检查超时会话的频率，默认60秒</span></label>
+        <input id="cfg-session_timeout_check_seconds" type="number" min="10" max="3600" placeholder="60">
+    </div>
+</div>
+
 <div class="toast" id="toast"></div>
 {% endblock %}
 
@@ -214,10 +228,10 @@ function checkWeComStatus(configs) {
     const ok = required.every(k => configs[k] && configs[k].value);
     if (ok) {
         status.className = 'section-status ok';
-        status.textContent = '✅ 已配置';
+        status.innerHTML = '<i class="fa-solid fa-circle-check"></i> 已配置';
     } else {
         status.className = 'section-status warn';
-        status.textContent = '⚠️ 未完整配置';
+        status.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> 未完整配置';
     }
 }
 
@@ -234,7 +248,8 @@ async function saveAll() {
                   'openai_max_token','openai_temperature','deepseek_api_key',
                   'deepseek_base_url','deepseek_model',
                   'qwen_api_key','qwen_base_url','qwen_model',
-                  'http_proxy','https_proxy'];
+                  'http_proxy','https_proxy',
+                  'session_idle_timeout_minutes','session_timeout_check_seconds'];
 
     keys.forEach(k => {
         const el = document.getElementById('cfg-' + k);
@@ -252,7 +267,7 @@ async function saveAll() {
         });
         const data = await resp.json();
         if (data.code === 0) {
-            showToast('✅ 配置已保存并生效', 'success');
+            showToast('<i class="fa-solid fa-circle-check"></i> 配置已保存并生效', 'success');
             loadConfig();
         } else {
             showToast(data.msg || '保存失败', 'error');
@@ -267,7 +282,7 @@ async function saveAll() {
 
 function showToast(msg, type) {
     const toast = document.getElementById('toast');
-    toast.textContent = msg;
+    toast.innerHTML = msg;
     toast.className = 'toast ' + type;
     toast.style.display = 'block';
     setTimeout(() => { toast.style.display = 'none'; }, 3000);
@@ -293,7 +308,7 @@ function copyCallbackUrl() {
     const url = getCallbackUrl();
     navigator.clipboard.writeText(url).then(() => {
         const msg = document.getElementById('copy-msg');
-        msg.textContent = '✅ 已复制';
+        msg.innerHTML = '<i class="fa-solid fa-circle-check"></i> 已复制';
         setTimeout(() => { msg.textContent = ''; }, 2000);
     }).catch(() => {
         // 降级方案：手动选中

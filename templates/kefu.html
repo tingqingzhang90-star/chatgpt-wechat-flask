@@ -1,0 +1,549 @@
+{% extends "base.html" %}
+{% block title %}网页客服端{% endblock %}
+{% block extra_head %}
+<style>
+    .kefu-layout { display:flex; height:calc(100vh - var(--topbar-height) - 40px); gap:0; }
+
+    /* 左侧会话列表 */
+    .session-panel { width:280px; min-width:280px; background:var(--bg-surface);
+                     border-right:1px solid var(--border-color); display:flex; flex-direction:column; }
+    .session-panel-header { padding:12px 16px; border-bottom:1px solid var(--border-color);
+                            font-weight:600; font-size:14px; display:flex; justify-content:space-between; align-items:center; }
+    .session-list { flex:1; overflow-y:auto; }
+    .session-item { padding:12px 16px; border-bottom:1px solid var(--border-color);
+                    cursor:pointer; transition:background .15s; position:relative; }
+    .session-item:hover { background:var(--bg-hover); }
+    .session-item.active { background:var(--color-primary-ghost); border-left:3px solid var(--color-primary); }
+    .session-item .si-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; }
+    .session-item .si-name { font-size:13px; font-weight:600; color:var(--text-primary);
+                             white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:140px; }
+    .session-item .si-time { font-size:11px; color:var(--text-muted); flex-shrink:0; }
+    .session-item .si-preview { font-size:12px; color:var(--text-secondary);
+                                white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .session-item .si-badge { position:absolute; top:10px; right:12px; background:var(--color-danger);
+                              color:#fff; font-size:10px; padding:1px 6px; border-radius:10px; }
+    .session-item .si-handling { display:inline-block; width:8px; height:8px; border-radius:50%;
+                                  background:var(--color-warning); margin-right:4px; }
+
+    /* 右侧聊天区 */
+    .chat-panel { flex:1; display:flex; flex-direction:column; background:var(--bg); min-width:0; }
+    .chat-header { padding:12px 20px; background:var(--bg-surface); border-bottom:1px solid var(--border-color);
+                   display:flex; justify-content:space-between; align-items:center; }
+    .chat-header .ch-info { font-size:13px; color:var(--text-secondary); }
+    .chat-header .ch-actions { display:flex; gap:8px; }
+    .chat-header .ch-btn { padding:5px 14px; font-size:12px; border-radius:6px; cursor:pointer; border:none; }
+    .ch-btn.handle { background:var(--color-warning); color:#fff; }
+    .ch-btn.release { background:var(--color-success); color:#fff; }
+    .ch-btn:hover { opacity:.85; }
+
+    .chat-messages { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:12px; }
+    .msg-row { display:flex; gap:10px; max-width:75%; }
+    .msg-row.out { align-self:flex-end; flex-direction:row-reverse; }
+    .msg-avatar { width:36px; height:36px; border-radius:50%; flex-shrink:0;
+                  display:flex; align-items:center; justify-content:center; font-size:16px; }
+    .msg-row.in .msg-avatar { background:var(--color-primary-ghost); color:var(--color-primary); }
+    .msg-row.out .msg-avatar { background:var(--color-success); color:#fff; }
+    .msg-bubble { padding:10px 14px; border-radius:12px; font-size:14px; line-height:1.5;
+                  word-break:break-word; position:relative; }
+    .msg-row.in .msg-bubble { background:var(--bg-surface); border:1px solid var(--border-color); }
+    .msg-row.out .msg-bubble { background:var(--color-primary); color:#fff; }
+    .msg-bubble.ai { background:var(--color-primary-ghost); color:var(--text-primary); border:1px solid var(--color-primary); }
+    .msg-meta { font-size:10px; color:var(--text-muted); margin-top:4px; }
+    .msg-row.out .msg-meta { text-align:right; }
+    .msg-bubble img { max-width:240px; max-height:240px; border-radius:8px; cursor:pointer; display:block; }
+    .msg-bubble audio { width:240px; margin:4px 0; }
+    .msg-bubble .msg-emoji { max-width:120px; max-height:120px; }
+    .msg-bubble .msg-file { display:flex; align-items:center; gap:8px; padding:4px 0; }
+    .msg-bubble .msg-file a { color:inherit; text-decoration:underline; }
+    .msg-bubble .msg-location { font-size:12px; }
+    .msg-bubble .msg-link { display:block; padding:4px 0; }
+    .msg-bubble .msg-link-title { font-weight:600; }
+    .msg-bubble .msg-link-desc { font-size:12px; opacity:.8; }
+
+    /* 输入区 */
+    .chat-input-area { padding:12px 20px; background:var(--bg-surface); border-top:1px solid var(--border-color); }
+    .chat-input-wrap { display:flex; gap:10px; align-items:flex-end; }
+    .chat-input { flex:1; padding:10px 14px; border:1px solid var(--border-color);
+                  border-radius:8px; font-size:14px; resize:none; height:40px; max-height:120px;
+                  background:var(--bg); color:var(--text-primary); font-family:inherit; }
+    .chat-input:focus { outline:none; border-color:var(--color-primary); }
+    .chat-send-btn { padding:10px 24px; background:var(--color-primary); color:#fff;
+                     border:none; border-radius:8px; font-size:14px; cursor:pointer; white-space:nowrap; }
+    .chat-send-btn:hover { opacity:.9; }
+    .chat-send-btn:disabled { opacity:.5; cursor:not-allowed; }
+    .chat-empty { flex:1; display:flex; align-items:center; justify-content:center;
+                  color:var(--text-muted); font-size:15px; flex-direction:column; gap:12px; }
+
+    .handling-banner { padding:8px 20px; background:var(--color-warning); color:#fff;
+                       font-size:12px; text-align:center; }
+    .handling-banner .hb-agent { font-weight:600; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="kefu-layout">
+
+    <!-- 左侧会话列表 -->
+    <div class="session-panel">
+        <div class="session-panel-header">
+            <span><i class="fa-solid fa-comments"></i> 客户会话</span>
+            <button class="btn btn-outline" style="font-size:11px;padding:3px 10px;" onclick="loadSessions()">
+                <i class="fa-solid fa-rotate"></i> 刷新
+            </button>
+        </div>
+        <div class="session-list" id="session-list">
+            <div style="padding:20px;text-align:center;color:var(--text-muted);font-size:13px;">加载中...</div>
+        </div>
+    </div>
+
+    <!-- 右侧聊天区 -->
+    <div class="chat-panel" id="chat-panel">
+        <div class="chat-empty" id="chat-empty">
+            <i class="fa-solid fa-headset" style="font-size:48px;opacity:.3;"></i>
+            <p>请从左侧选择一个客户会话开始对话</p>
+            <p style="font-size:12px;">接管会话后，AI将停止自动回复，由您手动处理</p>
+        </div>
+
+        <div id="chat-content" style="display:none;flex:1;flex-direction:column;">
+            <!-- 聊天头部 -->
+            <div class="chat-header" id="chat-header">
+                <div>
+                    <div style="font-weight:600;font-size:14px;" id="chat-title">--</div>
+                    <div class="ch-info" id="chat-info">--</div>
+                </div>
+                <div class="ch-actions">
+                    <button class="ch-btn handle" id="btn-handle" onclick="takeOver()">
+                        <i class="fa-solid fa-hand"></i> 接管
+                    </button>
+                    <button class="ch-btn release" id="btn-release" onclick="releaseSession()" style="display:none;">
+                        <i class="fa-solid fa-rotate-right"></i> 释放给AI
+                    </button>
+                </div>
+            </div>
+
+            <!-- 接管提示横幅 -->
+            <div class="handling-banner" id="handling-banner" style="display:none;">
+                <i class="fa-solid fa-hand"></i> 您已接管此会话，AI自动回复已暂停
+            </div>
+
+            <!-- 消息列表 -->
+            <div class="chat-messages" id="chat-messages"></div>
+
+            <!-- 输入区 -->
+            <div class="chat-input-area">
+                <div class="chat-input-wrap">
+                    <textarea class="chat-input" id="chat-input" placeholder="输入回复内容，Enter发送，Shift+Enter换行..."
+                              onkeydown="handleInputKey(event)" disabled></textarea>
+                    <button class="chat-send-btn" id="send-btn" onclick="sendReply()" disabled>发送</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const TOKEN = localStorage.getItem("access_token") || "";
+let currentSession = null;  // {open_kfid, customer_id}
+let latestMsgId = 0;        // 当前会话最新消息ID（用于轮询）
+let pollTimer = null;       // 轮询定时器
+let sessionPollTimer = null; // 会话列表轮询定时器
+let isHandling = false;     // 当前会话是否被接管
+
+// ===================== 工具函数 =====================
+
+function apiCall(url, options = {}) {
+    const headers = { "Authorization": "Bearer " + TOKEN, ...options.headers };
+    if (options.body && typeof options.body === "object") {
+        headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(options.body);
+    }
+    return fetch(url, { ...options, headers });
+}
+
+function formatTime(isoStr) {
+    if (!isoStr) return "";
+    const d = new Date(isoStr);
+    const now = new Date();
+    const isToday = d.toDateString() === now.toDateString();
+    if (isToday) return d.toTimeString().slice(0, 5);
+    return `${d.getMonth()+1}/${d.getDate()} ${d.toTimeString().slice(0, 5)}`;
+}
+
+// ===================== 会话列表 =====================
+
+async function loadSessions() {
+    try {
+        const resp = await apiCall("/api/kefu/sessions");
+        const data = await resp.json();
+        if (data.code !== 0) return;
+
+        const list = document.getElementById("session-list");
+        const sessions = data.data.sessions;
+
+        if (sessions.length === 0) {
+            list.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:13px;">暂无客户消息</div>';
+            return;
+        }
+
+        list.innerHTML = sessions.map(s => `
+            <div class="session-item ${currentSession && currentSession.customer_id === s.customer_id ? 'active' : ''}"
+                 onclick="selectSession('${s.open_kfid}', '${s.customer_id}', '${s.bot_name || "未绑定"}')">
+                <div class="si-top">
+                    <span class="si-name">
+                        ${s.is_handling ? '<span class="si-handling" title="客服接管中"></span>' : ''}
+                        ${s.customer_id.substring(0, 16)}...
+                    </span>
+                    <span class="si-time">${formatTime(s.last_time)}</span>
+                </div>
+                <div class="si-preview">${s.last_content || '--'}</div>
+            </div>
+        `).join("");
+    } catch (e) {
+        console.error("loadSessions error:", e);
+    }
+}
+
+// ===================== 选择会话 =====================
+
+async function selectSession(open_kfid, customer_id, botName) {
+    // 停止之前的轮询
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+
+    currentSession = { open_kfid, customer_id };
+    latestMsgId = 0;
+    isHandling = false;
+
+    // 更新UI
+    document.getElementById("chat-empty").style.display = "none";
+    document.getElementById("chat-content").style.display = "flex";
+    document.getElementById("chat-title").textContent = `客户: ${customer_id.substring(0, 20)}...`;
+    document.getElementById("chat-info").textContent = `客服账号: ${botName}`;
+    document.getElementById("chat-messages").innerHTML = "";
+
+    // 高亮选中的会话
+    document.querySelectorAll(".session-item").forEach(el => el.classList.remove("active"));
+    event && event.currentTarget && event.currentTarget.classList.add("active");
+
+    // 加载消息历史
+    await loadMessages();
+
+    // 启动轮询
+    pollTimer = setInterval(pollNewMessages, 3000);
+}
+
+// ===================== 加载消息历史 =====================
+
+async function loadMessages() {
+    if (!currentSession) return;
+    try {
+        const resp = await apiCall(
+            `/api/kefu/messages?open_kfid=${currentSession.open_kfid}&customer_id=${currentSession.customer_id}&limit=100`
+        );
+        const data = await resp.json();
+        if (data.code !== 0) return;
+
+        const messages = data.data.messages;
+        const container = document.getElementById("chat-messages");
+
+        messages.forEach(msg => {
+            renderMessage(msg);
+            if (msg.id > latestMsgId) latestMsgId = msg.id;
+        });
+
+        // 检查接管状态
+        updateHandlingStatus();
+
+        // 滚动到底部
+        container.scrollTop = container.scrollHeight;
+    } catch (e) {
+        console.error("loadMessages error:", e);
+    }
+}
+
+// ===================== 轮询新消息 =====================
+
+async function pollNewMessages() {
+    if (!currentSession) return;
+    try {
+        const resp = await apiCall(
+            `/api/kefu/poll?open_kfid=${currentSession.open_kfid}&customer_id=${currentSession.customer_id}&after_id=${latestMsgId}`
+        );
+        const data = await resp.json();
+        if (data.code !== 0) return;
+
+        const messages = data.data.messages;
+        if (messages.length === 0) return;
+
+        const container = document.getElementById("chat-messages");
+        let shouldScroll = false;
+
+        messages.forEach(msg => {
+            renderMessage(msg);
+            if (msg.id > latestMsgId) {
+                latestMsgId = msg.id;
+                // 如果是新消息(客户发来的)，滚动到底部
+                if (msg.direction === "in") shouldScroll = true;
+            }
+        });
+
+        if (shouldScroll) container.scrollTop = container.scrollHeight;
+    } catch (e) {
+        console.error("pollNewMessages error:", e);
+    }
+}
+
+// ===================== 渲染单条消息 =====================
+
+function renderMessage(msg) {
+    const container = document.getElementById("chat-messages");
+    const isOut = msg.direction === "out";
+
+    const row = document.createElement("div");
+    row.className = `msg-row ${msg.direction}`;
+    if (isOut && msg.is_ai_reply) row.classList.add("ai");
+
+    const avatar = document.createElement("div");
+    avatar.className = "msg-avatar";
+    avatar.innerHTML = isOut
+        ? (msg.is_ai_reply ? '<i class="fa-solid fa-robot"></i>' : '<i class="fa-solid fa-user"></i>')
+        : '<i class="fa-solid fa-user"></i>';
+
+    const bubble = document.createElement("div");
+    bubble.className = "msg-bubble";
+
+    // 根据消息类型渲染内容
+    renderBubbleContent(bubble, msg);
+
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    const tag = isOut ? (msg.is_ai_reply ? "AI" : "客服") : "客户";
+    meta.textContent = `${tag} · ${formatTime(msg.created_at)}`;
+
+    bubble.appendChild(meta);
+    row.appendChild(avatar);
+    row.appendChild(bubble);
+    container.appendChild(row);
+}
+
+function renderBubbleContent(bubble, msg) {
+    const type = msg.msgtype || "text";
+
+    if (type === "text") {
+        bubble.insertAdjacentHTML("afterbegin", escapeHtml(msg.content));
+
+    } else if (type === "image") {
+        if (msg.media_id) {
+            bubble.insertAdjacentHTML("afterbegin",
+                `<img src="/api/kefu/media/${msg.media_id}?token=${TOKEN}" alt="图片" onclick="window.open(this.src)" />`);
+        } else {
+            bubble.insertAdjacentHTML("afterbegin", "[图片已过期]");
+        }
+
+    } else if (type === "voice") {
+        if (msg.media_id) {
+            bubble.insertAdjacentHTML("afterbegin",
+                `<div><i class="fa-solid fa-microphone"></i> 语音消息</div>
+                 <audio controls src="/api/kefu/media/${msg.media_id}?token=${TOKEN}"></audio>`);
+        } else {
+            bubble.insertAdjacentHTML("afterbegin", "<div><i class='fa-solid fa-microphone'></i> [语音已过期]</div>");
+        }
+
+    } else if (type === "video") {
+        if (msg.media_id) {
+            bubble.insertAdjacentHTML("afterbegin",
+                `<div><i class="fa-solid fa-video"></i> 视频消息</div>
+                 <video controls style="max-width:240px;border-radius:8px;" src="/api/kefu/media/${msg.media_id}?token=${TOKEN}"></video>`);
+        } else {
+            bubble.insertAdjacentHTML("afterbegin", "<div><i class='fa-solid fa-video'></i> [视频已过期]</div>");
+        }
+
+    } else if (type === "file") {
+        const extra = msg.extra || {};
+        bubble.insertAdjacentHTML("afterbegin",
+            `<div class="msg-file"><i class="fa-solid fa-file"></i>
+             <a href="/api/kefu/media/${msg.media_id}?token=${TOKEN}" target="_blank" download>
+             ${escapeHtml(extra.file_name || "文件")}</a></div>`);
+
+    } else if (type === "emoji") {
+        const extra = msg.extra || {};
+        if (extra.md5) {
+            bubble.insertAdjacentHTML("afterbegin",
+                `<img class="msg-emoji" src="/api/kefu/emoji/${extra.md5}?token=${TOKEN}" alt="表情" />`);
+        } else {
+            bubble.insertAdjacentHTML("afterbegin", "[表情]");
+        }
+
+    } else if (type === "location") {
+        const extra = msg.extra || {};
+        bubble.insertAdjacentHTML("afterbegin",
+            `<div class="msg-location"><i class="fa-solid fa-location-dot"></i> 位置: ${escapeHtml(extra.name || extra.address || "")}</div>`);
+
+    } else if (type === "link") {
+        const extra = msg.extra || {};
+        bubble.insertAdjacentHTML("afterbegin",
+            `<div class="msg-link"><div class="msg-link-title">${escapeHtml(extra.title || "")}</div>
+             <div class="msg-link-desc">${escapeHtml(extra.description || "")}</div></div>`);
+
+    } else if (type === "miniprogram") {
+        const extra = msg.extra || {};
+        bubble.insertAdjacentHTML("afterbegin",
+            `<div><i class="fa-brands fa-weixin"></i> 小程序: ${escapeHtml(extra.title || "")}</div>`);
+
+    } else {
+        bubble.insertAdjacentHTML("afterbegin", escapeHtml(msg.content || `[${type}]`));
+    }
+}
+
+function escapeHtml(text) {
+    if (!text) return "";
+    const div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// ===================== 发送回复 =====================
+
+async function sendReply() {
+    if (!currentSession || !isHandling) return;
+
+    const input = document.getElementById("chat-input");
+    const content = input.value.trim();
+    if (!content) return;
+
+    const btn = document.getElementById("send-btn");
+    btn.disabled = true;
+    btn.textContent = "发送中...";
+
+    try {
+        const resp = await apiCall("/api/kefu/send", {
+            method: "POST",
+            body: {
+                open_kfid: currentSession.open_kfid,
+                customer_id: currentSession.customer_id,
+                content: content,
+            }
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            input.value = "";
+            input.style.height = "40px";
+            renderMessage(data.data);
+            const container = document.getElementById("chat-messages");
+            container.scrollTop = container.scrollHeight;
+        } else {
+            alert(data.msg || "发送失败");
+        }
+    } catch (e) {
+        alert("发送异常: " + e.message);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "发送";
+    }
+}
+
+function handleInputKey(e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendReply();
+    }
+    // 自动调整高度
+    setTimeout(() => {
+        e.target.style.height = "40px";
+        e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
+    }, 0);
+}
+
+// ===================== 接管/释放 =====================
+
+async function takeOver() {
+    if (!currentSession) return;
+    try {
+        const resp = await apiCall("/api/kefu/handle", {
+            method: "POST",
+            body: {
+                open_kfid: currentSession.open_kfid,
+                customer_id: currentSession.customer_id,
+            }
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            isHandling = true;
+            updateHandlingStatus();
+        } else {
+            alert(data.msg || "接管失败");
+        }
+    } catch (e) {
+        alert("接管异常: " + e.message);
+    }
+}
+
+async function releaseSession() {
+    if (!currentSession) return;
+    if (!confirm("确定释放此会话？释放后AI将恢复自动回复。")) return;
+    try {
+        const resp = await apiCall("/api/kefu/release", {
+            method: "POST",
+            body: {
+                open_kfid: currentSession.open_kfid,
+                customer_id: currentSession.customer_id,
+            }
+        });
+        const data = await resp.json();
+        if (data.code === 0) {
+            isHandling = false;
+            updateHandlingStatus();
+        }
+    } catch (e) {
+        alert("释放异常: " + e.message);
+    }
+}
+
+async function updateHandlingStatus() {
+    // 刷新会话列表获取接管状态
+    try {
+        const resp = await apiCall("/api/kefu/sessions");
+        const data = await resp.json();
+        if (data.code === 0) {
+            const s = data.data.sessions.find(s =>
+                s.customer_id === currentSession.customer_id && s.open_kfid === currentSession.open_kfid
+            );
+            isHandling = s && s.is_handling;
+        }
+    } catch (e) {}
+
+    const input = document.getElementById("chat-input");
+    const sendBtn = document.getElementById("send-btn");
+    const btnHandle = document.getElementById("btn-handle");
+    const btnRelease = document.getElementById("btn-release");
+    const banner = document.getElementById("handling-banner");
+
+    if (isHandling) {
+        input.disabled = false;
+        sendBtn.disabled = false;
+        btnHandle.style.display = "none";
+        btnRelease.style.display = "inline-block";
+        banner.style.display = "block";
+    } else {
+        input.disabled = true;
+        sendBtn.disabled = true;
+        btnHandle.style.display = "inline-block";
+        btnRelease.style.display = "none";
+        banner.style.display = "none";
+    }
+}
+
+// ===================== 初始化 =====================
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadSessions();
+    // 每30秒刷新会话列表
+    sessionPollTimer = setInterval(loadSessions, 30000);
+});
+
+// 页面卸载时清理定时器
+window.addEventListener("beforeunload", () => {
+    if (pollTimer) clearInterval(pollTimer);
+    if (sessionPollTimer) clearInterval(sessionPollTimer);
+});
+</script>
+{% endblock %}

@@ -161,6 +161,16 @@ class _Config:
     def HTTPS_PROXY(self) -> str:
         return self._cfg("https_proxy")
 
+    @property
+    def SESSION_IDLE_TIMEOUT_MINUTES(self) -> int:
+        """转人工会话空闲超时时间（分钟），超时后自动结束会话"""
+        return int(self._cfg("session_idle_timeout_minutes", "30"))
+
+    @property
+    def SESSION_TIMEOUT_CHECK_SECONDS(self) -> int:
+        """超时会话检查间隔（秒）"""
+        return int(self._cfg("session_timeout_check_seconds", "60"))
+
 
 # 导出单例实例，外部通过 Config.xxx 访问（作为实例，@property 能正确工作）
 Config = _Config()

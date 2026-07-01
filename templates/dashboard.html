@@ -5,14 +5,14 @@
     .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; }
     .page-header h1 { font-size:24px; }
     .stats-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:20px; margin-bottom:32px; }
-    .stat-card { background:var(--card-bg); padding:24px; border-radius:12px;
+    .stat-card { background:var(--bg-card); padding:24px; border-radius:12px;
                  box-shadow:0 2px 12px rgba(0,0,0,.04); }
-    .stat-card .stat-num { font-size:32px; font-weight:700; color:var(--primary); }
+    .stat-card .stat-num { font-size:32px; font-weight:700; color:var(--color-primary); }
     .stat-card .stat-label { font-size:14px; color:var(--text-secondary); margin-top:4px; }
     .section { margin-bottom:32px; }
     .section h2 { font-size:18px; margin-bottom:16px; }
     .bot-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px; }
-    .bot-card { background:var(--card-bg); padding:20px; border-radius:12px;
+    .bot-card { background:var(--bg-card); padding:20px; border-radius:12px;
                 box-shadow:0 2px 12px rgba(0,0,0,.04); transition:transform .2s; }
     .bot-card:hover { transform:translateY(-2px); }
     .bot-card h3 { margin:0 0 8px; font-size:16px; }
@@ -23,13 +23,13 @@
     .bot-card .actions { display:flex; gap:8px; }
     .btn { padding:6px 16px; border-radius:6px; font-size:13px; cursor:pointer; text-decoration:none;
            border:none; display:inline-block; }
-    .btn-primary { background:var(--primary); color:#fff; }
-    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+    .btn-primary { background:var(--color-primary); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border-color); color:var(--text-primary); }
     .btn-sm { padding:4px 12px; font-size:12px; }
     .empty-state { text-align:center; padding:60px 0; color:var(--text-secondary); }
     .empty-state .icon { font-size:48px; margin-bottom:16px; }
     .quick-actions { display:flex; gap:12px; flex-wrap:wrap; }
-    .config-section { background:var(--card-bg); padding:20px; border-radius:12px;
+    .config-section { background:var(--bg-card); padding:20px; border-radius:12px;
                       margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
     .config-row { display:flex; align-items:center; margin-bottom:12px; }
     .config-label { width:140px; font-weight:500; flex-shrink:0; }
@@ -39,7 +39,7 @@
 {% endblock %}
 {% block content %}
 <div class="page-header">
-    <h1>📊 仪表盘</h1>
+    <h1><i class="fa-solid fa-chart-pie"></i> 仪表盘</h1>
     <a href="/bots" class="btn btn-primary">+ 新建机器人</a>
 </div>
 
@@ -64,7 +64,7 @@
 
 <!-- 系统配置 -->
 <div class="section">
-    <h2>⚙️ 系统配置</h2>
+    <h2><i class="fa-solid fa-gear"></i> 系统配置</h2>
     <div class="config-section">
         <div class="config-row">
             <span class="config-label">AI 提供商</span>
@@ -87,7 +87,7 @@
 
 <!-- Bot 列表 -->
 <div class="section">
-    <h2>🤖 我的机器人</h2>
+    <h2><i class="fa-solid fa-robot"></i> 我的机器人</h2>
     {% if bots %}
     <div class="bot-grid">
         {% for bot in bots %}
@@ -98,15 +98,15 @@
                 {{ bot.model_type }} / {{ bot.model_name }} · {{ bot.updated_at.strftime('%m-%d %H:%M') }}
             </div>
             <div class="actions">
-                <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary btn-sm">💬 对话</a>
-                <a href="/bot/{{ bot.id }}" class="btn btn-outline btn-sm">⚙️ 设置</a>
+                <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary btn-sm"><i class="fa-solid fa-comments"></i> 对话</a>
+                <a href="/bot/{{ bot.id }}" class="btn btn-outline btn-sm"><i class="fa-solid fa-gear"></i> 设置</a>
             </div>
         </div>
         {% endfor %}
     </div>
     {% else %}
     <div class="empty-state">
-        <div class="icon">🤖</div>
+        <div class="icon"><i class="fa-solid fa-robot"></i></div>
         <p>还没有机器人，点击上方按钮创建一个吧</p>
     </div>
     {% endif %}
@@ -114,10 +114,10 @@
 
 <!-- 快速操作 -->
 <div class="section">
-    <h2>🚀 快速操作</h2>
+    <h2><i class="fa-solid fa-rocket"></i> 快速操作</h2>
     <div class="quick-actions">
         <a href="/bots" class="btn btn-primary">+ 创建机器人</a>
-        <a href="/bot/0/chat" class="btn btn-outline">💬 Web 调试</a>
+        <a href="/bot/0/chat" class="btn btn-outline"><i class="fa-solid fa-comments"></i> Web 调试</a>
     </div>
 </div>
 {% endblock %}

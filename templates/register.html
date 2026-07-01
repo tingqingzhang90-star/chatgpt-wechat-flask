@@ -1,50 +1,28 @@
 {% extends "base.html" %}
 {% block title %}注册{% endblock %}
-{% block extra_head %}
-<style>
-    .login-page { display:flex; justify-content:center; align-items:center; min-height:80vh; }
-    .login-card { background:var(--card-bg); padding:40px; border-radius:16px; width:400px;
-                  box-shadow:0 4px 24px rgba(0,0,0,.08); }
-    .login-card h1 { text-align:center; margin-bottom:8px; }
-    .login-card .sub { text-align:center; color:var(--text-secondary); margin-bottom:32px; }
-    .form-group { margin-bottom:20px; }
-    .form-group label { display:block; margin-bottom:6px; font-weight:500; }
-    .form-group input { width:100%; padding:10px 14px; border:1px solid var(--border);
-                        border-radius:8px; font-size:15px; box-sizing:border-box; }
-    .btn-primary { width:100%; padding:12px; background:var(--primary); color:#fff;
-                   border:none; border-radius:8px; font-size:16px; cursor:pointer; }
-    .btn-primary:hover { opacity:.9; }
-    .login-footer { text-align:center; margin-top:20px; color:var(--text-secondary); }
-    .login-footer a { color:var(--primary); }
-    .error-msg { color:var(--danger); font-size:14px; margin-top:4px; display:none; }
-    .success-msg { color:var(--success); font-size:14px; margin-top:4px; display:none; }
-</style>
-{% endblock %}
-{% block content %}
-<div class="login-page">
-    <div class="login-card">
-        <h1>📝 注册</h1>
-        <p class="sub">创建您的管理员账号</p>
-        <form id="register-form">
-            <div class="form-group">
-                <label>邮箱</label>
-                <input type="email" name="email" placeholder="请输入邮箱" required>
-            </div>
-            <div class="form-group">
-                <label>密码</label>
-                <input type="password" name="password" placeholder="至少6位密码" required minlength="6">
-            </div>
-            <div class="form-group">
-                <label>确认密码</label>
-                <input type="password" name="confirm_password" placeholder="再次输入密码" required>
-            </div>
-            <p class="error-msg" id="reg-error"></p>
-            <p class="success-msg" id="reg-success"></p>
-            <button type="submit" class="btn-primary">注 册</button>
-        </form>
-        <div class="login-footer">
-            已有账号？<a href="/auth/login">立即登录</a>
+{% block auth_content %}
+<div class="auth-card">
+    <h1><i class="fa-solid fa-pen-to-square"></i> 注册</h1>
+    <p class="auth-subtitle">创建您的管理员账号</p>
+    <form id="register-form">
+        <div class="form-group">
+            <label>邮箱</label>
+            <input type="email" name="email" placeholder="请输入邮箱" required>
         </div>
+        <div class="form-group">
+            <label>密码</label>
+            <input type="password" name="password" placeholder="至少6位密码" required minlength="6">
+        </div>
+        <div class="form-group">
+            <label>确认密码</label>
+            <input type="password" name="confirm_password" placeholder="再次输入密码" required>
+        </div>
+        <p id="reg-error" style="color:var(--color-danger);font-size:13px;display:none;margin-bottom:8px;"></p>
+        <p id="reg-success" style="color:var(--color-success);font-size:13px;display:none;margin-bottom:8px;"></p>
+        <button type="submit" class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;">注 册</button>
+    </form>
+    <div class="auth-footer">
+        已有账号？<a href="/auth/login">立即登录</a>
     </div>
 </div>
 <script>

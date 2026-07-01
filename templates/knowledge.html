@@ -1,0 +1,467 @@
+{% extends "base.html" %}
+{% block title %}知识库管理 - {{ bot.name }}{% endblock %}
+{% block extra_head %}
+<style>
+    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; }
+    .page-header h1 { font-size:22px; }
+    .page-header .back-link { font-size:13px; color:var(--color-primary); text-decoration:none; }
+    .info-bar { background:var(--bg-card); border-radius:12px; padding:16px 24px;
+                margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); font-size:13px; color:var(--text-secondary); }
+    .section { background:var(--bg-card); border-radius:12px; padding:24px;
+               margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
+    .section h2 { font-size:16px; margin:0 0 16px; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { text-align:left; padding:12px; font-size:13px; border-bottom:1px solid var(--border-color); }
+    th { font-weight:500; color:var(--text-secondary); }
+    .empty-state { text-align:center; padding:40px 0; color:var(--text-secondary); font-size:14px; }
+    .btn { padding:6px 16px; border-radius:6px; font-size:13px; cursor:pointer; border:none; }
+    .btn-primary { background:var(--color-primary); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border-color); color:var(--text-primary); }
+    .btn-sm { padding:4px 12px; font-size:12px; }
+    .btn-danger { background:#ff4d4f; color:#fff; }
+    .toast { position:fixed; top:20px; right:20px; padding:12px 24px; border-radius:8px;
+             color:#fff; font-size:14px; z-index:9999; animation:fadeIn .3s; display:none; }
+    .toast.success { background:#52c41a; }
+    .toast.error { background:#ff4d4f; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(-10px);} to{opacity:1;transform:translateY(0);} }
+    .modal-overlay { display:none; position:fixed; top:0;left:0;right:0;bottom:0;
+                     background:rgba(0,0,0,.4); z-index:9990; justify-content:center; align-items:center; }
+    .modal-overlay.active { display:flex; }
+    .modal { background:var(--bg-card); border-radius:12px; padding:24px 28px; min-width:500px; max-width:700px;
+             max-height:85vh; overflow-y:auto; box-shadow:0 8px 32px rgba(0,0,0,.15); }
+    .modal h3 { margin:0 0 16px; font-size:16px; }
+    .modal .form-group { margin-bottom:14px; }
+    .modal .form-group label { display:block; font-size:13px; margin-bottom:4px; font-weight:500; }
+    .modal .form-group input, .modal .form-group textarea {
+        width:100%; padding:8px 12px; border:1px solid var(--border-color); border-radius:6px;
+        font-size:13px; background:var(--bg-input); color:var(--text-primary); box-sizing:border-box; }
+    .modal .form-group textarea { min-height:80px; resize:vertical; font-family:inherit; }
+    .modal .form-group .hint { font-size:11px; color:var(--text-secondary); margin-top:3px; }
+    .modal .modal-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
+    .status-badge { padding:2px 8px; border-radius:10px; font-size:11px; }
+    .status-badge.active { background:#e6f7e6; color:#52c41a; }
+    .status-badge.inactive { background:#f5f5f5; color:#999; }
+    .content-preview { max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .upload-zone.dragover { border-color:var(--color-primary); background:rgba(0,0,0,.02); }
+    .file-item { display:flex; align-items:center; padding:8px 12px; border:1px solid var(--border-color); border-radius:6px; margin-bottom:6px; font-size:13px; }
+    .file-item .file-name { flex:1; }
+    .file-item .file-size { color:var(--text-secondary); margin-right:8px; }
+    .file-item .file-remove { color:#ff4d4f; cursor:pointer; }
+    .import-result-item { padding:8px 12px; border-radius:6px; margin-bottom:6px; font-size:13px; }
+    .import-result-item.success { background:#f6ffed; color:#52c41a; }
+    .import-result-item.error { background:#fff2f0; color:#ff4d4f; }
+    code { background:rgba(0,0,0,.06); padding:1px 5px; border-radius:3px; font-size:11px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <a href="/bot/{{ bot.id }}" class="back-link"><i class="fa-solid fa-arrow-left"></i> 返回{{ bot.name }}</a>
+        <h1 style="margin-top:8px;"><i class="fa-solid fa-book"></i> 知识库管理</h1>
+    </div>
+    <button class="btn btn-primary" onclick="showCreateModal()">+ 新增知识条目</button>
+</div>
+
+<div class="info-bar">
+    <i class="fa-solid fa-lightbulb"></i> 知识库用于检索增强生成(RAG)。当用户提问时，系统会检索匹配的知识条目并注入AI上下文，让AI回答更准确。
+    请在Bot设置中开启「知识库检索」开关后生效。
+</div>
+
+<!-- 批量导入 -->
+<div class="section">
+    <h2><i class="fa-solid fa-file-import"></i> 批量导入文档</h2>
+    <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:16px;">
+        <div style="flex:1; min-width:300px;">
+            <label for="file-input" class="upload-zone" id="upload-zone" style="border:2px dashed var(--border-color); border-radius:12px; padding:32px; text-align:center; cursor:pointer; transition:border-color .2s; display:block;">
+                <div style="font-size:36px; margin-bottom:8px;"><i class="fa-solid fa-file-lines"></i></div>
+                <div style="font-size:14px; color:var(--text-primary); margin-bottom:4px;">
+                    点击选择文件或拖拽文件到此处
+                </div>
+                <div style="font-size:12px; color:var(--text-secondary);">
+                    支持 CSV / JSON / TXT / Markdown / Excel(.xlsx)，可多文件同时上传
+                </div>
+            </label>
+            <input type="file" id="file-input" multiple accept=".csv,.json,.txt,.md,.markdown,.xlsx,.xls" style="display:none;">
+            <div id="file-list" style="margin-top:12px;"></div>
+            <div style="margin-top:12px; display:flex; gap:8px;">
+                <button class="btn btn-primary" id="import-btn" onclick="doImport()" disabled>开始导入</button>
+                <a href="/api/bot/{{ bot.id }}/knowledge/template?format=csv" class="btn btn-outline" target="_blank">下载CSV模板</a>
+                <a href="/api/bot/{{ bot.id }}/knowledge/template?format=txt" class="btn btn-outline" target="_blank">下载TXT模板</a>
+            </div>
+        </div>
+        <div style="flex:1; min-width:300px; background:var(--bg-hover); border-radius:8px; padding:16px; font-size:12px; color:var(--text-secondary); line-height:1.8;">
+            <strong style="color:var(--text-primary);">格式说明：</strong><br>
+            <b>CSV/Excel</b>: 首行表头须含 <code>question</code>、<code>answer</code> 列，可选 <code>title</code>、<code>keywords</code><br>
+            <b>JSON</b>: 数组格式 <code>[{"question":"...","answer":"..."}]</code><br>
+            <b>TXT</b>: 每条空行分隔，用 <code>Q:</code>/<code>A:</code>/<code>K:</code>/<code>T:</code> 标记<br>
+            <b>Markdown</b>: <code>## 标题</code> 为问题，正文为答案<br>
+            <br>
+            <strong style="color:var(--text-primary);">限制：</strong>单文件 ≤ 5MB，单次 ≤ 500条
+        </div>
+    </div>
+    <div id="import-result" style="margin-top:12px;"></div>
+</div>
+
+<div class="section">
+    <h2><i class="fa-solid fa-list-check"></i> 知识条目列表</h2>
+    <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
+        <span id="kb-count" style="font-size:13px; color:var(--text-secondary);"></span>
+        <button class="btn btn-sm btn-danger" onclick="clearAll()" style="display:none;" id="clear-btn">清空全部</button>
+    </div>
+    <div id="kb-list">
+        <div class="empty-state">加载中...</div>
+    </div>
+</div>
+
+<!-- 编辑/新增模态框 -->
+<div class="modal-overlay" id="kb-modal">
+    <div class="modal">
+        <h3 id="modal-title">新增知识条目</h3>
+        <input type="hidden" id="kb-id">
+        <div class="form-group">
+            <label>标题（可选）</label>
+            <input id="kb-title" placeholder="如：退款政策">
+        </div>
+        <div class="form-group">
+            <label>问题 *</label>
+            <textarea id="kb-question" placeholder="用户可能问的问题，如：怎么退款？"></textarea>
+            <div class="hint">用于匹配用户提问，请尽量写完整的问题</div>
+        </div>
+        <div class="form-group">
+            <label>答案 *</label>
+            <textarea id="kb-answer" placeholder="对应的答案内容" style="min-height:120px;"></textarea>
+            <div class="hint">AI回复时会参考此内容</div>
+        </div>
+        <div class="form-group">
+            <label>关键词（逗号分隔）</label>
+            <input id="kb-keywords" placeholder="如：退款,退货,退款流程,refund">
+            <div class="hint">辅助匹配的关键词，命中后得分更高</div>
+        </div>
+        <div class="form-group">
+            <label>状态</label>
+            <select id="kb-active" style="width:100%;padding:8px 12px;border:1px solid var(--border-color);border-radius:6px;font-size:13px;background:var(--bg);color:var(--text-primary);">
+                <option value="true">启用</option>
+                <option value="false">禁用</option>
+            </select>
+        </div>
+        <div class="modal-actions">
+            <button class="btn btn-outline" onclick="closeModal()">取消</button>
+            <button class="btn btn-primary" onclick="saveKnowledge()">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- 检索测试模态框 -->
+<div class="modal-overlay" id="search-modal">
+    <div class="modal" style="min-width:600px;">
+        <h3><i class="fa-solid fa-magnifying-glass"></i> 知识库检索测试</h3>
+        <div class="form-group">
+            <label>输入测试问题</label>
+            <input id="search-query" placeholder="如：怎么退款" onkeypress="if(event.key==='Enter')doSearch()">
+        </div>
+        <div id="search-results" style="margin-top:12px;"></div>
+        <div class="modal-actions">
+            <button class="btn btn-primary" onclick="doSearch()">检索</button>
+            <button class="btn btn-outline" onclick="document.getElementById('search-modal').classList.remove('active')">关闭</button>
+        </div>
+    </div>
+</div>
+
+<div class="toast" id="toast"></div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const BOT_ID = {{ bot.id }};
+// TOKEN 已在 base.html 全局声明，此处复用，避免 const 重复声明导致脚本块整体失效
+
+async function apiCall(url, options = {}) {
+    const resp = await fetch(url, {
+        ...options,
+        headers: { 'Authorization': 'Bearer ' + TOKEN, ...(options.headers || {}) }
+    });
+    return resp.json();
+}
+
+// 加载知识库列表
+async function loadList() {
+    try {
+        const data = await apiCall(`/api/bot/${BOT_ID}/knowledge/list`);
+        if (data.code === 0) {
+            renderList(data.data.list || []);
+        }
+    } catch (e) {
+        showToast('加载失败', 'error');
+    }
+}
+
+function renderList(list) {
+    const container = document.getElementById('kb-list');
+    const countEl = document.getElementById('kb-count');
+    const clearBtn = document.getElementById('clear-btn');
+    if (countEl) countEl.textContent = list.length ? `共 ${list.length} 条` : '';
+    if (clearBtn) clearBtn.style.display = list.length > 0 ? 'block' : 'none';
+    if (!list.length) {
+        container.innerHTML = '<div class="empty-state">暂无知识条目，可点击右上角新增或使用批量导入</div>';
+        return;
+    }
+    let html = '<table><thead><tr><th>标题</th><th>问题</th><th>答案</th><th>关键词</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+    list.forEach(item => {
+        html += `<tr>
+            <td>${esc(item.title || '-')}</td>
+            <td class="content-preview" title="${esc(item.question)}">${esc(item.question)}</td>
+            <td class="content-preview" title="${esc(item.answer)}">${esc(item.answer)}</td>
+            <td class="content-preview">${esc(item.keywords || '-')}</td>
+            <td><span class="status-badge ${item.is_active ? 'active' : 'inactive'}">${item.is_active ? '启用' : '禁用'}</span></td>
+            <td>
+                <button class="btn btn-sm btn-outline" onclick="editItem(${item.id})">编辑</button>
+                <button class="btn btn-sm btn-danger" onclick="deleteItem(${item.id})">删除</button>
+            </td>
+        </tr>`;
+    });
+    html += '</tbody></table>';
+    container.innerHTML = html;
+}
+
+function showCreateModal() {
+    document.getElementById('modal-title').textContent = '新增知识条目';
+    document.getElementById('kb-id').value = '';
+    document.getElementById('kb-title').value = '';
+    document.getElementById('kb-question').value = '';
+    document.getElementById('kb-answer').value = '';
+    document.getElementById('kb-keywords').value = '';
+    document.getElementById('kb-active').value = 'true';
+    document.getElementById('kb-modal').classList.add('active');
+}
+
+async function editItem(id) {
+    const data = await apiCall(`/api/bot/${BOT_ID}/knowledge/list`);
+    if (data.code !== 0) return;
+    const item = (data.data.list || []).find(x => x.id === id);
+    if (!item) return;
+
+    document.getElementById('modal-title').textContent = '编辑知识条目';
+    document.getElementById('kb-id').value = item.id;
+    document.getElementById('kb-title').value = item.title || '';
+    document.getElementById('kb-question').value = item.question;
+    document.getElementById('kb-answer').value = item.answer;
+    document.getElementById('kb-keywords').value = item.keywords || '';
+    document.getElementById('kb-active').value = String(item.is_active);
+    document.getElementById('kb-modal').classList.add('active');
+}
+
+function closeModal() {
+    document.getElementById('kb-modal').classList.remove('active');
+}
+
+async function saveKnowledge() {
+    const id = document.getElementById('kb-id').value;
+    const payload = {
+        title: document.getElementById('kb-title').value.trim(),
+        question: document.getElementById('kb-question').value.trim(),
+        answer: document.getElementById('kb-answer').value.trim(),
+        keywords: document.getElementById('kb-keywords').value.trim(),
+        is_active: document.getElementById('kb-active').value === 'true',
+    };
+    if (!payload.question || !payload.answer) {
+        showToast('问题和答案不能为空', 'error');
+        return;
+    }
+    const url = id
+        ? `/api/bot/${BOT_ID}/knowledge/${id}/update`
+        : `/api/bot/${BOT_ID}/knowledge/create`;
+    try {
+        const data = await apiCall(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (data.code === 0) {
+            showToast('<i class="fa-solid fa-circle-check"></i> 保存成功', 'success');
+            closeModal();
+            loadList();
+        } else {
+            showToast(data.msg || '保存失败', 'error');
+        }
+    } catch (e) {
+        showToast('请求失败', 'error');
+    }
+}
+
+async function deleteItem(id) {
+    if (!confirm('确定删除这条知识？')) return;
+    try {
+        const data = await apiCall(`/api/bot/${BOT_ID}/knowledge/${id}/delete`, { method: 'POST' });
+        if (data.code === 0) {
+            showToast('<i class="fa-solid fa-circle-check"></i> 已删除', 'success');
+            loadList();
+        }
+    } catch (e) {}
+}
+
+// 检索测试
+function showSearchModal() {
+    document.getElementById('search-modal').classList.add('active');
+    document.getElementById('search-query').value = '';
+    document.getElementById('search-results').innerHTML = '';
+}
+
+async function doSearch() {
+    const q = document.getElementById('search-query').value.trim();
+    if (!q) return;
+    document.getElementById('search-results').innerHTML = '<div style="color:#999;font-size:13px;">检索中...</div>';
+    try {
+        const data = await apiCall(`/api/bot/${BOT_ID}/knowledge/search?q=${encodeURIComponent(q)}`);
+        const results = data.data?.results || [];
+        if (!results.length) {
+            document.getElementById('search-results').innerHTML = '<div style="color:#999;">未匹配到知识条目</div>';
+            return;
+        }
+        let html = results.map((r, i) => `
+            <div style="border:1px solid #eee;border-radius:8px;padding:12px;margin-bottom:8px;">
+                <div style="font-size:12px;color:#999;margin-bottom:4px;">#${i+1} 得分: ${r.score}</div>
+                <div style="font-weight:500;font-size:13px;">${esc(r.title || r.question)}</div>
+                <div style="font-size:13px;color:#666;margin-top:4px;">${esc(r.answer.substring(0, 200))}...</div>
+            </div>`).join('');
+        document.getElementById('search-results').innerHTML = html;
+    } catch (e) {
+        document.getElementById('search-results').innerHTML = '<div style="color:#f00;">检索失败</div>';
+    }
+}
+
+function showToast(msg, type) {
+    const t = document.getElementById('toast');
+    t.innerHTML = msg;
+    t.className = 'toast ' + type;
+    t.style.display = 'block';
+    setTimeout(() => { t.style.display = 'none'; }, 3000);
+}
+
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// 添加检索测试按钮（使用 appendChild 避免重建 DOM）
+const searchBtn = document.createElement('button');
+searchBtn.className = 'btn btn-outline';
+searchBtn.style.marginLeft = '8px';
+searchBtn.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> 检索测试';
+searchBtn.onclick = showSearchModal;
+const pageHeader = document.querySelector('.page-header');
+if (pageHeader) pageHeader.appendChild(searchBtn);
+
+// ============ 文件上传逻辑 ============
+let pendingFiles = [];
+const uploadZone = document.getElementById('upload-zone');
+const fileInput = document.getElementById('file-input');
+const importBtn = document.getElementById('import-btn');
+
+// 使用 label[for] 自动触发文件选择，无需手动 click()
+// 保留拖拽上传功能
+uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+uploadZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    uploadZone.classList.remove('dragover');
+    handleFiles(e.dataTransfer.files);
+});
+fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+
+function handleFiles(fileList) {
+    const allowed = ['csv', 'json', 'txt', 'md', 'markdown', 'xlsx', 'xls'];
+    Array.from(fileList).forEach(f => {
+        const ext = f.name.split('.').pop().toLowerCase();
+        if (!allowed.includes(ext)) {
+            showToast(`不支持的格式: ${f.name}`, 'error');
+            return;
+        }
+        if (f.size > 5 * 1024 * 1024) {
+            showToast(`文件过大: ${f.name}`, 'error');
+            return;
+        }
+        pendingFiles.push(f);
+    });
+    renderFileList();
+    fileInput.value = '';
+}
+
+function renderFileList() {
+    const container = document.getElementById('file-list');
+    if (!pendingFiles.length) {
+        container.innerHTML = '';
+        importBtn.disabled = true;
+        return;
+    }
+    let html = '';
+    pendingFiles.forEach((f, i) => {
+        html += `<div class="file-item">
+            <span class="file-name"><i class="fa-solid fa-file-lines"></i> ${esc(f.name)}</span>
+            <span class="file-size">${(f.size/1024).toFixed(1)} KB</span>
+            <span class="file-remove" onclick="removeFile(${i})">✕</span>
+        </div>`;
+    });
+    container.innerHTML = html;
+    importBtn.disabled = false;
+}
+
+function removeFile(idx) {
+    pendingFiles.splice(idx, 1);
+    renderFileList();
+}
+
+async function doImport() {
+    if (!pendingFiles.length) return;
+    importBtn.disabled = true;
+    importBtn.textContent = '导入中...';
+
+    const formData = new FormData();
+    pendingFiles.forEach(f => formData.append('files', f));
+
+    try {
+        const resp = await fetch(`/api/bot/${BOT_ID}/knowledge/import`, {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + TOKEN },
+            body: formData
+        });
+        const data = await resp.json();
+        const resultDiv = document.getElementById('import-result');
+
+        if (data.code === 0) {
+            let html = `<div class="import-result-item success"><i class="fa-solid fa-circle-check"></i> ${data.msg}</div>`;
+            (data.data.file_results || []).forEach(r => {
+                if (r.status === 'success') {
+                    html += `<div class="import-result-item success"><i class="fa-solid fa-file-lines"></i> ${esc(r.filename)}: 导入 ${r.imported}/${r.total} 条</div>`;
+                } else {
+                    html += `<div class="import-result-item error"><i class="fa-solid fa-file-lines"></i> ${esc(r.filename)}: ${esc(r.msg)}</div>`;
+                }
+            });
+            resultDiv.innerHTML = html;
+            showToast('<i class="fa-solid fa-circle-check"></i> 导入完成', 'success');
+            pendingFiles = [];
+            renderFileList();
+            loadList();
+        } else {
+            resultDiv.innerHTML = `<div class="import-result-item error">${esc(data.msg)}</div>`;
+            showToast(data.msg || '导入失败', 'error');
+        }
+    } catch (e) {
+        showToast('请求失败: ' + e, 'error');
+    } finally {
+        importBtn.disabled = false;
+        importBtn.textContent = '开始导入';
+    }
+}
+
+async function clearAll() {
+    if (!confirm('确定清空所有知识条目？此操作不可恢复！')) return;
+    try {
+        const data = await apiCall(`/api/bot/${BOT_ID}/knowledge/clear`, { method: 'POST' });
+        if (data.code === 0) {
+            showToast('<i class="fa-solid fa-circle-check"></i> 已清空', 'success');
+            loadList();
+        }
+    } catch (e) {}
+}
+
+loadList();
+</script>
+{% endblock %}

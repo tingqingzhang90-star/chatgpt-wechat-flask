@@ -42,6 +42,15 @@ class Bot(db.Model):
     system_prompt = db.Column(db.Text, default="")
     welcome_msg = db.Column(db.Text, default="")
     is_public = db.Column(db.Boolean, default=False)  # 是否在发现页展示
+    # ── 转人工配置 ──
+    enable_human_transfer = db.Column(db.Boolean, default=False)  # 是否启用转人工
+    human_transfer_keywords = db.Column(db.Text, default="转人工,人工客服,找人工,转客服")  # 触发关键词(逗号分隔)
+    human_servicer_userid = db.Column(db.String(200), default="")  # 接待人员userid(逗号分隔，空则进待接入池)
+    # ── 知识库配置 ──
+    enable_knowledge_base = db.Column(db.Boolean, default=False)  # 是否启用知识库检索
+    knowledge_top_k = db.Column(db.Integer, default=3)  # 检索返回条数
+    # ── 意图识别配置 ──
+    intent_rules_text = db.Column(db.Text, default="")  # 自定义意图规则，格式：意图名:关键词1,关键词2
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc),
                            onupdate=lambda: datetime.now(timezone.utc))
@@ -51,6 +60,8 @@ class Bot(db.Model):
                                         lazy="dynamic", cascade="all, delete-orphan")
     chat_history = db.relationship("ChatHistory", back_populates="bot",
                                    lazy="dynamic", cascade="all, delete-orphan")
+    knowledge_entries = db.relationship("KnowledgeBase", back_populates="bot",
+                                        lazy="dynamic", cascade="all, delete-orphan")
 
     def to_dict(self):
         return {
@@ -64,6 +75,12 @@ class Bot(db.Model):
             "system_prompt": self.system_prompt,
             "welcome_msg": self.welcome_msg,
             "is_public": self.is_public,
+            "enable_human_transfer": self.enable_human_transfer,
+            "human_transfer_keywords": self.human_transfer_keywords,
+            "human_servicer_userid": self.human_servicer_userid,
+            "enable_knowledge_base": self.enable_knowledge_base,
+            "knowledge_top_k": self.knowledge_top_k,
+            "intent_rules_text": self.intent_rules_text,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "bindings": [b.to_dict() for b in self.customer_bindings.all()],
         }
@@ -262,3 +279,82 @@ class SystemConfig(db.Model):
 
     def to_dict(self):
         return {"key": self.key, "value": self.value, "description": self.description}
+
+
+class KnowledgeBase(db.Model):
+    """知识库条目 - 每个Bot可配置多条QA，用于检索增强生成(RAG)
+    简化版：关键词匹配 + 可选AI语义检索
+    """
+    __tablename__ = "knowledge_base"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    bot_id = db.Column(db.Integer, db.ForeignKey("bot.id"), nullable=False, index=True)
+    title = db.Column(db.String(500), default="")  # 标题/问题
+    question = db.Column(db.Text, nullable=False)  # 问题文本(用于匹配)
+    answer = db.Column(db.Text, nullable=False)    # 答案文本(注入到回复)
+    keywords = db.Column(db.Text, default="")      # 关键词(逗号分隔，辅助匹配)
+    is_active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc),
+                           onupdate=lambda: datetime.now(timezone.utc))
+
+    bot = db.relationship("Bot", back_populates="knowledge_entries")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "bot_id": self.bot_id,
+            "title": self.title,
+            "question": self.question,
+            "answer": self.answer,
+            "keywords": self.keywords,
+            "is_active": self.is_active,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+    def __repr__(self):
+        return f"<KB #{self.id} bot={self.bot_id}>"
+
+
+class KfMessage(db.Model):
+    """客服对话消息 - 存储企业微信客服与客户的聊天记录
+    用于网页客服端展示和回复
+    """
+    __tablename__ = "kf_message"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    open_kfid = db.Column(db.String(200), nullable=False, index=True)  # 客服账号ID
+    customer_id = db.Column(db.String(200), nullable=False, index=True)  # 外部联系人ID
+    msgid = db.Column(db.String(100), default="", index=True)  # 企微消息ID，用于去重
+    direction = db.Column(db.String(10), nullable=False)  # "in"(客户发来) / "out"(回复客户)
+    msgtype = db.Column(db.String(20), default="text")  # text/image/voice/video/file/emoji/link/location
+    content = db.Column(db.Text, default="")  # 文本内容或描述
+    media_id = db.Column(db.String(200), default="")  # 媒体文件ID(图片/语音/视频/文件)
+    extra_json = db.Column(db.Text, default="")  # 额外信息JSON(如位置坐标、链接信息等)
+    is_ai_reply = db.Column(db.Boolean, default=False)  # 是否AI自动回复
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+    def to_dict(self):
+        import json
+        extra = {}
+        if self.extra_json:
+            try:
+                extra = json.loads(self.extra_json)
+            except Exception:
+                extra = {}
+        return {
+            "id": self.id,
+            "open_kfid": self.open_kfid,
+            "customer_id": self.customer_id,
+            "msgid": self.msgid,
+            "direction": self.direction,
+            "msgtype": self.msgtype,
+            "content": self.content,
+            "media_id": self.media_id,
+            "extra": extra,
+            "is_ai_reply": self.is_ai_reply,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+    def __repr__(self):
+        return f"<KfMsg {self.direction} {self.msgtype} customer={self.customer_id[:20]}>"

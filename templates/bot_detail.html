@@ -4,23 +4,23 @@
 <style>
     .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; }
     .page-header h1 { font-size:24px; }
-    .setting-section { background:var(--card-bg); padding:24px; border-radius:12px;
+    .setting-section { background:var(--bg-card); padding:24px; border-radius:12px;
                        margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
-    .setting-section h2 { font-size:17px; margin:0 0 16px; padding-bottom:12px; border-bottom:1px solid var(--border); }
+    .setting-section h2 { font-size:17px; margin:0 0 16px; padding-bottom:12px; border-bottom:1px solid var(--border-color); }
     .form-group { margin-bottom:16px; }
     .form-group label { display:block; margin-bottom:6px; font-weight:500; font-size:14px; }
     .form-group input, .form-group textarea, .form-group select { width:100%; padding:10px 14px;
-            border:1px solid var(--border); border-radius:8px; font-size:14px; box-sizing:border-box; }
+            border:1px solid var(--border-color); border-radius:8px; font-size:14px; box-sizing:border-box; }
     .form-group textarea { resize:vertical; min-height:100px; font-family:monospace; font-size:13px; }
     .form-hint { font-size:12px; color:var(--text-muted); margin-top:4px; }
     .btn { padding:8px 20px; border-radius:6px; font-size:14px; cursor:pointer; border:none; text-decoration:none; }
-    .btn-primary { background:var(--primary); color:#fff; }
-    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
-    .btn-success { background:var(--success); color:#fff; }
-    .success-msg { color:var(--success); font-size:14px; margin-top:8px; display:none; }
-    .error-msg { color:var(--danger); font-size:14px; margin-top:8px; display:none; }
+    .btn-primary { background:var(--color-primary); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border-color); color:var(--text-primary); }
+    .btn-success { background:var(--color-success); color:#fff; }
+    .success-msg { color:var(--color-success); font-size:14px; margin-top:8px; display:none; }
+    .error-msg { color:var(--color-danger); font-size:14px; margin-top:8px; display:none; }
     .binding-list { list-style:none; padding:0; }
-    .binding-item { display:flex; align-items:center; padding:10px 14px; border:1px solid var(--border);
+    .binding-item { display:flex; align-items:center; padding:10px 14px; border:1px solid var(--border-color);
                     border-radius:8px; margin-bottom:8px; }
     .binding-item .kfid { flex:1; font-family:monospace; font-size:13px; }
     .binding-item button { margin-left:12px; }
@@ -31,10 +31,10 @@
 {% endblock %}
 {% block content %}
 <div class="page-header">
-    <h1>⚙️ {{ bot.name }}</h1>
+    <h1><i class="fa-solid fa-gear"></i> {{ bot.name }}</h1>
     <div style="display:flex; gap:8px;">
-        <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary">💬 对话</a>
-        <a href="/bots" class="btn btn-outline">← 返回</a>
+        <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary"><i class="fa-solid fa-comments"></i> 对话</a>
+        <a href="/bots" class="btn btn-outline"><i class="fa-solid fa-arrow-left"></i> 返回</a>
     </div>
 </div>
 
@@ -61,7 +61,7 @@
         <div class="form-group">
             <label><input type="checkbox" name="is_public" {% if bot.is_public %}checked{% endif %}> 公开</label>
         </div>
-        <p class="success-msg" id="basic-msg">✅ 保存成功</p>
+        <p class="success-msg" id="basic-msg"><i class="fa-solid fa-circle-check"></i> 保存成功</p>
         <p class="error-msg" id="basic-err"></p>
         <button type="submit" class="btn btn-primary">保存基本信息</button>
     </form>
@@ -92,7 +92,7 @@
                    oninput="this.nextElementSibling.textContent = this.value">
             <span>{{ "%.1f"|format(bot.temperature) }}</span>
         </div>
-        <p class="success-msg" id="model-msg">✅ 保存成功</p>
+        <p class="success-msg" id="model-msg"><i class="fa-solid fa-circle-check"></i> 保存成功</p>
         <button type="submit" class="btn btn-primary">保存模型配置</button>
     </form>
 </div>
@@ -106,7 +106,7 @@
             <textarea name="system_prompt" rows="6">{{ bot.system_prompt or '' }}</textarea>
             <div class="form-hint">定义AI的角色、行为和知识范围</div>
         </div>
-        <p class="success-msg" id="prompt-msg">✅ 保存成功</p>
+        <p class="success-msg" id="prompt-msg"><i class="fa-solid fa-circle-check"></i> 保存成功</p>
         <button type="submit" class="btn btn-primary">保存 Prompt</button>
     </form>
 </div>
@@ -134,6 +134,68 @@
     </div>
     <p class="success-msg" id="bind-msg"></p>
     <p class="error-msg" id="bind-err"></p>
+</div>
+
+<!-- 转人工配置 -->
+<div class="setting-section">
+    <h2><i class="fa-solid fa-shuffle"></i> 转人工配置</h2>
+    <form id="human-form">
+        <div class="form-group">
+            <label><input type="checkbox" name="enable_human_transfer" {% if bot.enable_human_transfer %}checked{% endif %}> 启用转人工功能</label>
+            <div class="form-hint">开启后，用户说"转人工"等关键词或发送 #human 指令时，自动转接人工客服</div>
+        </div>
+        <div class="form-group">
+            <label>转人工触发关键词（逗号分隔）</label>
+            <input type="text" name="human_transfer_keywords" value="{{ bot.human_transfer_keywords or '转人工,人工客服,找人工,转客服' }}">
+            <div class="form-hint">用户消息包含这些词时自动触发转人工</div>
+        </div>
+        <div class="form-group">
+            <label>接待人员UserID（可选，逗号分隔）</label>
+            <input type="text" name="human_servicer_userid" value="{{ bot.human_servicer_userid or '' }}" placeholder="留空则进入待接入池">
+            <div class="form-hint">指定接待人员的企业微信UserID，留空则进入待接入池由人工领取</div>
+        </div>
+        <p class="success-msg" id="human-msg"><i class="fa-solid fa-circle-check"></i> 保存成功</p>
+        <button type="submit" class="btn btn-primary">保存转人工配置</button>
+    </form>
+</div>
+
+<!-- 知识库配置 -->
+<div class="setting-section">
+    <h2><i class="fa-solid fa-book"></i> 知识库配置</h2>
+    <form id="kb-form">
+        <div class="form-group">
+            <label><input type="checkbox" name="enable_knowledge_base" {% if bot.enable_knowledge_base %}checked{% endif %}> 启用知识库检索增强</label>
+            <div class="form-hint">开启后，AI回复前会检索知识库，将匹配的QA注入上下文，让回答更准确</div>
+        </div>
+        <div class="form-group">
+            <label>检索返回条数 (Top-K)</label>
+            <input type="number" name="knowledge_top_k" min="1" max="10" value="{{ bot.knowledge_top_k or 3 }}">
+            <div class="form-hint">每次检索返回的知识条目数量，建议2-5</div>
+        </div>
+        <p class="success-msg" id="kb-msg"><i class="fa-solid fa-circle-check"></i> 保存成功</p>
+        <button type="submit" class="btn btn-primary">保存知识库配置</button>
+    </form>
+    <div style="margin-top:16px;">
+        <a href="/bot/{{ bot.id }}/knowledge" class="btn btn-outline"><i class="fa-solid fa-list-check"></i> 管理知识条目</a>
+    </div>
+</div>
+
+<!-- 意图识别配置 -->
+<div class="setting-section">
+    <h2><i class="fa-solid fa-diagram-project"></i> 意图识别配置</h2>
+    <form id="intent-form">
+        <div class="form-group">
+            <label>自定义意图规则</label>
+            <textarea name="intent_rules_text" rows="6" style="width:100%;font-family:monospace;font-size:13px;" placeholder="每行一条规则，格式：意图名:关键词1,关键词2&#10;示例：&#10;refund:退货,退款,换货,售后&#10;shipping:物流,发货,快递,几天到&#10;invoice:发票,税号,抬头&#10;product:产品,参数,价格,型号">{{ bot.intent_rules_text or '' }}</textarea>
+            <div class="form-hint">
+                每行一条规则，格式：<code>意图名:关键词1,关键词2</code><br>
+                内置意图：<code>greeting</code>(问候)、<code>transfer_human</code>(转人工)无需配置<br>
+                自定义意图会归入"知识库查询"，触发RAG检索后由AI回答
+            </div>
+        </div>
+        <p class="success-msg" id="intent-msg"><i class="fa-solid fa-circle-check"></i> 保存成功</p>
+        <button type="submit" class="btn btn-primary">保存意图识别配置</button>
+    </form>
 </div>
 
 <script>
@@ -208,7 +270,7 @@ function updateModelOptions() {
     // 自定义模型选项
     const customOpt = document.createElement("option");
     customOpt.value = "__custom__";
-    customOpt.textContent = "🔧 自定义模型...";
+    customOpt.innerHTML = '<i class="fa-solid fa-wrench"></i> 自定义模型...';
     select.appendChild(customOpt);
 
     // 如果当前模型不在预设列表中，选中自定义
@@ -251,7 +313,7 @@ document.getElementById("model-form").addEventListener("submit", async (e) => {
     const f = e.target;
     const modelName = getModelName();
     if (!modelName) {
-        document.getElementById("model-msg").textContent = "⚠️ 请输入模型名";
+        document.getElementById("model-msg").innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> 请输入模型名';
         document.getElementById("model-msg").style.display = "block";
         return;
     }
@@ -267,6 +329,36 @@ document.getElementById("prompt-form").addEventListener("submit", async (e) => {
         document.getElementById("prompt-msg"));
 });
 
+// 转人工配置保存
+document.getElementById("human-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    await saveField({
+        enable_human_transfer: f.enable_human_transfer.checked,
+        human_transfer_keywords: f.human_transfer_keywords.value,
+        human_servicer_userid: f.human_servicer_userid.value,
+    }, document.getElementById("human-msg"));
+});
+
+// 知识库配置保存
+document.getElementById("kb-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    await saveField({
+        enable_knowledge_base: f.enable_knowledge_base.checked,
+        knowledge_top_k: parseInt(f.knowledge_top_k.value) || 3,
+    }, document.getElementById("kb-msg"));
+});
+
+// 意图识别配置保存
+document.getElementById("intent-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    await saveField({
+        intent_rules_text: f.intent_rules_text.value,
+    }, document.getElementById("intent-msg"));
+});
+
 async function bindCustomer() {
     const openKfId = document.getElementById("bind-input").value.trim();
     if (!openKfId) return;
@@ -278,7 +370,7 @@ async function bindCustomer() {
     const r = await resp.json();
     const m = document.getElementById("bind-msg");
     if (r.code === 0) {
-        m.textContent = "✅ 绑定成功"; m.style.display = "block";
+        m.innerHTML = '<i class="fa-solid fa-circle-check"></i> 绑定成功'; m.style.display = "block";
         setTimeout(() => location.reload(), 1000);
     } else {
         document.getElementById("bind-err").textContent = r.msg;

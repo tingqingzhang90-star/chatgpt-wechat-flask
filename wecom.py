@@ -202,6 +202,60 @@ class WeComClient:
             logger.error(f"Upload media failed: {e}")
         return ""
 
+    def download_media(self, media_id: str) -> tuple:
+        """下载临时素材（图片/语音/视频/文件）
+        返回: (file_data: bytes, content_type: str) 或 (b"", "")
+        """
+        try:
+            token = self.get_access_token()
+        except Exception as e:
+            logger.error(f"download_media: get_access_token failed: {e}")
+            return b"", ""
+
+        url = f"https://qyapi.weixin.qq.com/cgi-bin/media/get?access_token={token}&media_id={media_id}"
+        try:
+            resp = requests.get(url, timeout=30)
+            content_type = resp.headers.get("Content-Type", "")
+
+            # 如果返回JSON，说明是错误信息
+            if "application/json" in content_type:
+                err = resp.json()
+                logger.error(f"Download media error: {err}")
+                return b"", ""
+
+            return resp.content, content_type
+        except Exception as e:
+            logger.error(f"Download media failed: {e}")
+            return b"", ""
+
+    def download_emoji(self, md5: str) -> bytes:
+        """下载企业微信自定义表情包
+        POST cgi-bin/kf/emoji
+        返回表情图片的二进制数据(GIF/PNG)
+        """
+        try:
+            token = self.get_access_token()
+        except Exception as e:
+            logger.error(f"download_emoji: get_access_token failed: {e}")
+            return b""
+
+        url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/emoji?access_token={token}"
+        payload = {"md5": md5}
+        try:
+            resp = requests.post(url, json=payload, timeout=30)
+            content_type = resp.headers.get("Content-Type", "")
+
+            # 如果返回JSON，说明是错误信息
+            if "application/json" in content_type:
+                err = resp.json()
+                logger.error(f"Download emoji error: {err}")
+                return b""
+
+            return resp.content
+        except Exception as e:
+            logger.error(f"Download emoji failed: {e}")
+            return b""
+
     # ───────── 客服消息（外部微信用户）─────────
 
     def get_customer_list(self) -> list:
@@ -303,6 +357,13 @@ class WeComClient:
     def ensure_ai_service_state(self, open_kfid: str, customer_id: str) -> bool:
         """确保会话处于"由智能助手接待"(state=1)状态，否则尝试变更
         send_msg 仅在 state=0(未处理) 或 state=1(智能助手) 时可用
+        
+        企业微信状态转换限制：
+        - state=0 → 可转为 1,2,3
+        - state=1 → 可转为 2,3
+        - state=2 → 只能转为 3（接入人工），不能直接转回1
+        - state=3 → 只能由接待人员操作转回1，API无法直接转换
+        - state=4 → 已结束，需客户重新发消息
         """
         state = self.get_service_state(open_kfid, customer_id)
         logger.info(f"会话状态: service_state={state}, "
@@ -310,27 +371,95 @@ class WeComClient:
 
         if state == 1:
             return True  # 已是智能助手接待
+        
         if state == 0:
             # 未处理 → 转为智能助手接待
             logger.info("会话未处理，转接给智能助手...")
             return self.transfer_service_state(open_kfid, customer_id, 1)
-        if state in (2, 3):
-            # 待接入池/人工接待 → 尝试转回智能助手
-            logger.info(f"会话处于 state={state}，尝试转接给智能助手...")
-            return self.transfer_service_state(open_kfid, customer_id, 1)
+        
+        if state == 2:
+            # 待接入池：不能直接转回AI，需先结束会话让客户重新发起
+            logger.warning(f"会话处于待接入池(state=2)，无法转回AI，需结束会话后由客户重新发起")
+            # 尝试结束会话，客户重新发消息后会进入 state=0
+            self.end_service(open_kfid, customer_id)
+            return False
+        
+        if state == 3:
+            # 人工接待中：只能由接待人员操作转回AI，API无法强制转换
+            logger.warning(f"会话处于人工接待中(state=3)，无法强制转回AI，需接待人员操作")
+            return False
+        
         if state == 4:
             logger.warning("会话已结束，需客户重新发消息才能回复")
             return False
+        
         logger.warning(f"未知会话状态: {state}")
         return False
 
+    def transfer_to_human(self, open_kfid: str, customer_id: str,
+                           servicer_userid: str = "") -> bool:
+        """转接给人工客服
+        :param servicer_userid: 接待人员userid(逗号分隔)，为空则进入待接入池(state=2)
+        """
+        if servicer_userid:
+            # 指定接待人员，state=3
+            url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/service_state/trans?access_token={self.get_access_token()}"
+            payload = {
+                "open_kfid": open_kfid,
+                "external_userid": customer_id,
+                "service_state": 3,
+                "servicer_userid": servicer_userid.split(",")[0].strip(),  # 只能指定单人
+            }
+        else:
+            # 进入待接入池，state=2
+            url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/service_state/trans?access_token={self.get_access_token()}"
+            payload = {
+                "open_kfid": open_kfid,
+                "external_userid": customer_id,
+                "service_state": 2,
+            }
+
+        try:
+            resp = requests.post(url, json=payload, timeout=10).json()
+            if resp.get("errcode") == 0:
+                logger.info(f"已转人工: customer={customer_id}, "
+                             f"servicer={servicer_userid or '待接入池'}")
+                _set_human_transfer(open_kfid, customer_id, True)
+                return True
+            logger.error(f"转人工失败: {resp}")
+            return False
+        except Exception as e:
+            logger.error(f"转人工异常: {e}")
+            return False
+
+    def end_service(self, open_kfid: str, customer_id: str) -> bool:
+        """结束客服会话 state=4"""
+        url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/service_state/trans?access_token={self.get_access_token()}"
+        payload = {
+            "open_kfid": open_kfid,
+            "external_userid": customer_id,
+            "service_state": 4,
+        }
+        try:
+            resp = requests.post(url, json=payload, timeout=10).json()
+            if resp.get("errcode") == 0:
+                _set_human_transfer(open_kfid, customer_id, False)
+                return True
+            logger.error(f"结束会话失败: {resp}")
+            return False
+        except Exception as e:
+            logger.error(f"结束会话异常: {e}")
+            return False
+
     def send_customer_text_message(self, open_kfid: str, customer_id: str,
-                                    content: str, msgid: str = "") -> bool:
+                                    content: str, msgid: str = "",
+                                    skip_state_check: bool = False) -> bool:
         """
         发送客服文本消息给外部微信用户
         POST cgi-bin/kf/send_msg
         注意: msgid 参数已移除（原 Go 项目不传 msgid，且 send_msg 的 msgid
         是去重ID而非客户消息ID，误传会导致问题）
+        :param skip_state_check: 跳过会话状态检查（用于超时结束前的提示消息发送）
         """
         try:
             token = self.get_access_token()
@@ -339,7 +468,12 @@ class WeComClient:
             return False
 
         # 确保会话状态允许 API 发送消息（state=0 或 1）
-        self.ensure_ai_service_state(open_kfid, customer_id)
+        # 如果返回 False，说明状态无效，无法发送消息
+        if not skip_state_check:
+            if not self.ensure_ai_service_state(open_kfid, customer_id):
+                logger.error(f"Send customer msg failed: 会话状态无效，无法发送消息 "
+                            f"(customer={customer_id}, kf={open_kfid})")
+                return False
 
         url = f"https://qyapi.weixin.qq.com/cgi-bin/kf/send_msg?access_token={token}"
 
@@ -401,6 +535,10 @@ def _split_long_text(text: str, max_len: int = 850) -> list:
 
 _wecom_client = None       # type: WeComClient | None
 _customer_cursors = {}      # type: dict[str, str]  open_kfid -> cursor
+# 已转人工的会话集合: "open_kfid:customer_id" -> {"transferred_at": float, "last_activity": float}
+# 转人工后AI不再自动回复，直到客户重新发消息触发AI接管或会话结束
+# last_activity 用于超时检测：客户长时间无响应时自动结束会话
+_human_transfer_sessions: dict = {}  # type: dict[str, dict]
 
 
 def get_wecom_client():
@@ -423,6 +561,42 @@ def reset_wecom_client():
     """重置 WeComClient（配置变更后调用）"""
     global _wecom_client
     _wecom_client = None
+
+
+# ── 转人工会话状态管理 ──
+
+def _session_key(open_kfid: str, customer_id: str) -> str:
+    return f"{open_kfid}:{customer_id}"
+
+
+def _set_human_transfer(open_kfid: str, customer_id: str, transferred: bool):
+    """标记/取消标记会话已转人工，同时记录转人工时间和最后活动时间"""
+    key = _session_key(open_kfid, customer_id)
+    if transferred:
+        now = time.time()
+        _human_transfer_sessions[key] = {
+            "transferred_at": now,
+            "last_activity": now,
+        }
+    else:
+        _human_transfer_sessions.pop(key, None)
+
+
+def _update_human_transfer_activity(open_kfid: str, customer_id: str):
+    """更新转人工会话的最后活动时间（客户发消息时调用）"""
+    key = _session_key(open_kfid, customer_id)
+    if key in _human_transfer_sessions:
+        _human_transfer_sessions[key]["last_activity"] = time.time()
+
+
+def is_human_transfer_session(open_kfid: str, customer_id: str) -> bool:
+    """判断会话是否已转人工（AI不应自动回复）"""
+    return _session_key(open_kfid, customer_id) in _human_transfer_sessions
+
+
+def clear_human_transfer(open_kfid: str, customer_id: str):
+    """清除转人工状态（客户重新触发AI接管时调用）"""
+    _set_human_transfer(open_kfid, customer_id, False)
 
 
 def get_or_create_crypto():
@@ -660,8 +834,9 @@ def _process_single_customer_message(client, open_kfid: str, msg: dict):
     """
     处理单条客服消息：
     - 提取用户ID、消息类型、内容
-    - 调用 AI 获取回复
-    - 通过客服 API 发送回复
+    - 存储消息到数据库（供网页客服端展示）
+    - 检查是否被客服接管：接管则跳过AI
+    - 调用 AI 获取回复并通过客服 API 发送
     """
     from msg_handler import handle_customer_message
 
@@ -669,25 +844,129 @@ def _process_single_customer_message(client, open_kfid: str, msg: dict):
     msgtype = msg.get("msgtype", "text")
     msgid = msg.get("msgid", "")
 
-    # 提取消息内容
+    # 提取消息内容和媒体信息
     content = ""
+    media_id = ""
+    extra_json = ""
     if msgtype == "text":
         content = msg.get("text", {}).get("content", "")
     elif msgtype == "image":
         content = "[图片消息]"
+        media_id = msg.get("image", {}).get("media_id", "")
     elif msgtype == "voice":
         content = "[语音消息]"
+        media_id = msg.get("voice", {}).get("media_id", "")
     elif msgtype == "file":
         content = "[文件消息]"
+        media_id = msg.get("file", {}).get("media_id", "")
+        extra = msg.get("file", {})
+        extra_json = json.dumps(extra)
+    elif msgtype == "video":
+        content = "[视频消息]"
+        media_id = msg.get("video", {}).get("media_id", "")
+    elif msgtype == "emoji":
+        content = "[表情]"
+        emoji_data = msg.get("emoji", {})
+        extra_json = json.dumps(emoji_data)
+    elif msgtype == "location":
+        loc = msg.get("location", {})
+        content = f"[位置] {loc.get('name', '')} {loc.get('address', '')}"
+        extra_json = json.dumps(loc)
+    elif msgtype == "link":
+        link = msg.get("link", {})
+        content = f"[链接] {link.get('title', '')}"
+        extra_json = json.dumps(link)
+    elif msgtype == "miniprogram":
+        mp = msg.get("miniprogram", {})
+        content = f"[小程序] {mp.get('title', '')}"
+        extra_json = json.dumps(mp)
 
-    if not customer_id or not content:
+    if not customer_id:
+        return
+
+    # ── 存储消息到数据库（供网页客服端展示）──
+    try:
+        from models import KfMessage
+        # 去重：检查msgid是否已存在
+        if msgid:
+            existing = KfMessage.query.filter_by(msgid=msgid).first()
+            if existing:
+                logger.info(f"消息已存在，跳过: msgid={msgid}")
+                return
+        kf_msg = KfMessage(
+            open_kfid=open_kfid,
+            customer_id=customer_id,
+            msgid=msgid,
+            direction="in",
+            msgtype=msgtype,
+            content=content,
+            media_id=media_id,
+            extra_json=extra_json,
+        )
+        db.session.add(kf_msg)
+        db.session.commit()
+        logger.info(f"已存储客户消息: id={kf_msg.id}, type={msgtype}, customer={customer_id}")
+    except Exception as e:
+        logger.error(f"存储客户消息失败: {e}")
+        db.session.rollback()
+
+    if not content:
         return
 
     logger.info(f"Processing customer msg: kf={open_kfid}, "
                  f"customer={customer_id}, msgtype={msgtype}, "
                  f"content={content[:50]}")
 
-    # 获取 AI 回复
+    # ── 检查会话是否已转人工（旧机制：state=2/3）──
+    if is_human_transfer_session(open_kfid, customer_id):
+        # 更新最后活动时间
+        _update_human_transfer_activity(open_kfid, customer_id)
+        
+        # 客户发送 #ai 指令可重新切回AI接待
+        if content.strip() in ("#ai", "#AI", "#机器人", "#取消人工"):
+            clear_human_transfer(open_kfid, customer_id)
+            
+            current_state = client.get_service_state(open_kfid, customer_id)
+            
+            if current_state == 3:
+                client.send_customer_text_message(
+                    open_kfid, customer_id,
+                    "⚠️ 当前由人工客服接待中，如需转回AI助手，请联系当前接待的客服人员操作。"
+                )
+                logger.warning(f"客户请求切回AI但处于人工接待中(state=3): {customer_id}")
+                return
+            
+            if current_state == 2:
+                client.end_service(open_kfid, customer_id)
+                client.send_customer_text_message(
+                    open_kfid, customer_id,
+                    "✅ 已取消人工客服排队，请重新发送消息，AI助手将为您服务。"
+                )
+                logger.info(f"客户取消排队，会话已结束: {customer_id}")
+                return
+            
+            if current_state == 0 or not client.transfer_service_state(open_kfid, customer_id, 1):
+                pass
+            
+            client.send_customer_text_message(
+                open_kfid, customer_id,
+                "✅ 已切换为AI助手接待，请问有什么可以帮您？"
+            )
+            logger.info(f"客户请求切回AI: {customer_id}")
+            return
+        logger.info(f"会话已转人工，跳过AI回复: {customer_id}")
+        return
+
+    # ── 检查是否被网页客服接管（新机制：state保持1，客服通过网页回复）──
+    try:
+        from blueprints.kefu_bp import is_agent_handling
+        if is_agent_handling(open_kfid, customer_id):
+            logger.info(f"会话已被客服接管，跳过AI回复: {customer_id}")
+            return
+    except Exception:
+        pass
+
+    # ── 获取 AI 回复 ──
     try:
         reply = handle_customer_message(
             open_kfid=open_kfid,
@@ -711,7 +990,122 @@ def _process_single_customer_message(client, open_kfid: str, msg: dict):
         success = client.send_customer_text_message(open_kfid, customer_id, reply, msgid)
         if success:
             logger.info(f"已回复客服消息: {reply[:50]}")
+            # 存储AI回复到数据库
+            try:
+                from models import KfMessage as KFMsg
+                ai_msg = KFMsg(
+                    open_kfid=open_kfid,
+                    customer_id=customer_id,
+                    direction="out",
+                    msgtype="text",
+                    content=reply,
+                    is_ai_reply=True,
+                )
+                db.session.add(ai_msg)
+                db.session.commit()
+            except Exception as e:
+                logger.error(f"存储AI回复失败: {e}")
+                db.session.rollback()
         else:
             logger.error("回复客服消息失败: send_customer_text_message 返回 False")
     except Exception as e:
         logger.error(f"发送客服回复异常: {e}", exc_info=True)
+
+
+# ── 超时会话自动结束 ──
+
+_session_checker_started = False
+_session_checker_lock = threading.Lock()
+
+
+def start_session_timeout_checker(flask_app=None):
+    """启动超时会话检查后台线程（全局只启动一次）"""
+    global _session_checker_started
+    with _session_checker_lock:
+        if _session_checker_started:
+            return
+        _session_checker_started = True
+
+    thread = threading.Thread(
+        target=_session_timeout_checker_loop,
+        args=(flask_app,),
+        daemon=True,
+        name="session-timeout-checker",
+    )
+    thread.start()
+    logger.info("超时会话检查后台线程已启动")
+
+
+def _session_timeout_checker_loop(flask_app):
+    """超时会话检查主循环"""
+    while True:
+        try:
+            check_interval = Config.SESSION_TIMEOUT_CHECK_SECONDS
+        except Exception:
+            check_interval = 60
+        time.sleep(check_interval)
+        try:
+            if flask_app:
+                with flask_app.app_context():
+                    _check_and_end_idle_sessions()
+            else:
+                _check_and_end_idle_sessions()
+        except Exception as e:
+            logger.error(f"超时会话检查异常: {e}", exc_info=True)
+
+
+def _check_and_end_idle_sessions():
+    """检查所有转人工会话，结束超时未活动的会话"""
+    try:
+        timeout_minutes = Config.SESSION_IDLE_TIMEOUT_MINUTES
+    except Exception:
+        timeout_minutes = 30
+    timeout_seconds = timeout_minutes * 60
+    now = time.time()
+
+    # 复制键列表，避免迭代时修改
+    keys_snapshot = list(_human_transfer_sessions.keys())
+    if not keys_snapshot:
+        return
+
+    client = get_wecom_client()
+    if not client:
+        return
+
+    ended_count = 0
+    for key in keys_snapshot:
+        session_info = _human_transfer_sessions.get(key)
+        if not session_info:
+            continue
+        last_activity = session_info.get("last_activity", 0)
+        idle_duration = now - last_activity
+        if idle_duration < timeout_seconds:
+            continue
+
+        # 解析 open_kfid 和 customer_id
+        parts = key.split(":", 1)
+        if len(parts) != 2:
+            continue
+        open_kfid, customer_id = parts[0], parts[1]
+
+        idle_minutes = int(idle_duration / 60)
+        logger.info(f"会话超时未活动，自动结束: customer={customer_id}, "
+                    f"kf={open_kfid}, idle={idle_minutes}分钟")
+
+        # 先给客户发提示消息（跳过状态检查，因为可能处于state=2/3）
+        try:
+            client.send_customer_text_message(
+                open_kfid, customer_id,
+                f"您已 {idle_minutes} 分钟未回复，本次会话已自动结束。"
+                f"如需继续咨询，请重新发送消息，AI助手将为您服务。",
+                skip_state_check=True,
+            )
+        except Exception as e:
+            logger.error(f"发送超时提示消息失败: {e}")
+
+        # 调用API结束会话（state=4）
+        client.end_service(open_kfid, customer_id)
+        ended_count += 1
+
+    if ended_count > 0:
+        logger.info(f"本次共自动结束 {ended_count} 个超时会话")

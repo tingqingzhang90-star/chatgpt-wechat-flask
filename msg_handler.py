@@ -114,10 +114,14 @@ def handle_customer_message(open_kfid: str, customer_id: str,
     处理企业微信客服消息（外部微信用户）
     对应原项目的 CustomerChatLogic.CustomerChat()
 
-    流程：
+    流程（参考 Weixinchart 设计，意图识别前置）：
     1. 根据 open_kfid 查找绑定的 Bot
-    2. 检查指令
-    3. 调用 AI 获取回复
+    2. 检查指令（#clear/#help/#human等）
+    3. AI意图识别（greeting/转人工/知识库查询/普通咨询）
+       - greeting：直接返回预设回复，不调AI
+       - transfer_human：根据配置决定是否转人工，否则提示
+    4. 知识库检索增强（RAG）
+    5. 调用 AI 获取回复
     """
     if not content:
         return ""
@@ -128,20 +132,90 @@ def handle_customer_message(open_kfid: str, customer_id: str,
         return "收到您的消息（暂不支持图片/语音/文件），请发送文字消息。如需帮助，请回复 #help"
 
     try:
-        # 查找绑定的 Bot（移入 try 块，避免数据库异常导致无日志）
         bot = _find_bot_for_user(open_kfid)
 
-        # 指令处理
+        # ── 1. 指令处理 ──
         if content.startswith("#"):
             cmd_result = _handle_customer_command(open_kfid, content, bot)
             if cmd_result is not None:
+                # #human 指令需要执行转人工API
+                if content.strip() in ("#human", "#人工", "#转人工", "#客服"):
+                    # 先发消息再转人工，避免转人工后状态变更导致发送失败
+                    from wecom import get_wecom_client
+                    wecom_client = get_wecom_client()
+                    if wecom_client:
+                        wecom_client.send_customer_text_message(
+                            open_kfid, customer_id, cmd_result,
+                            skip_state_check=False,
+                        )
+                        _do_transfer_human(open_kfid, customer_id, bot)
+                        logger.info(f"#指令转人工已发送提示: customer={customer_id}")
+                        return ""
+                    else:
+                        _do_transfer_human(open_kfid, customer_id, bot)
                 return cmd_result
 
-        # AI 回复
+        # ── 2. AI意图识别（前置，参考 Weixinchart）──
+        from intent_detector import (
+            detect_intent, get_greeting_reply,
+            INTENT_TRANSFER_HUMAN, INTENT_GREETING,
+        )
+
+        intent = detect_intent(content, bot)
+        logger.info(f"意图识别结果: {intent}, customer={customer_id}")
+
+        # ── 3a. 问候语意图：直接返回预设回复，不调用AI ──
+        if intent == INTENT_GREETING:
+            reply = get_greeting_reply(content, bot)
+            logger.info(f"问候语预设回复: {reply[:50]}")
+            return reply
+
+        # ── 3b. 转人工意图处理 ──
+        if intent == INTENT_TRANSFER_HUMAN:
+            if bot and getattr(bot, "enable_human_transfer", False):
+                # 关键：先发送提示消息，再执行转人工
+                # 因为转人工后 state=2/3，send_customer_text_message 会因状态检查失败
+                from wecom import get_wecom_client
+                wecom_client = get_wecom_client()
+                reply_text = ("您好，已为您转接人工客服，请稍候...\n"
+                              "如需切回AI助手，请回复 #ai")
+                if wecom_client:
+                    # 先发消息（此时 state 还是 1，可以正常发送）
+                    wecom_client.send_customer_text_message(
+                        open_kfid, customer_id, reply_text,
+                        skip_state_check=False,
+                    )
+                    # 再执行转人工（state → 2/3）
+                    _do_transfer_human(open_kfid, customer_id, bot)
+                    logger.info(f"已转人工并发送提示: customer={customer_id}")
+                else:
+                    _do_transfer_human(open_kfid, customer_id, bot)
+                # 返回空字符串，表示消息已自行发送，wecom.py 不需要再发
+                return ""
+            else:
+                # 未启用转人工功能，礼貌告知
+                return ("您好，我是AI智能助手，暂时无法为您转接人工客服。\n"
+                        "请尝试描述您的问题，我会尽力为您解答。如需帮助，请回复 #help")
+
+        # ── 4. 知识库检索 + AI回复 ──
         from ai_client import AIClient, get_session
 
         system_prompt = bot.system_prompt if bot else Config.DEFAULT_SYSTEM_PROMPT
-        session = get_session(f"kf:{open_kfid}:{customer_id}", system_prompt)
+
+        # 知识库检索增强
+        knowledge_context = ""
+        if bot and getattr(bot, "enable_knowledge_base", False):
+            from knowledge_base import search_knowledge, build_knowledge_context
+            top_k = getattr(bot, "knowledge_top_k", 3) or 3
+            kb_results = search_knowledge(bot.id, content, top_k=top_k)
+            knowledge_context = build_knowledge_context(kb_results)
+            if knowledge_context:
+                logger.info(f"知识库命中，注入上下文: {len(kb_results)}条")
+
+        # 构建增强后的system prompt
+        full_system_prompt = system_prompt + knowledge_context
+
+        session = get_session(f"kf:{open_kfid}:{customer_id}", full_system_prompt)
         session.add_message("user", content)
         session.trim_to_token_limit(max_messages=10)
 
@@ -150,7 +224,8 @@ def handle_customer_message(open_kfid: str, customer_id: str,
         temperature = bot.temperature if bot else Config.OPENAI_TEMPERATURE
 
         logger.info(f"调用AI: provider={provider}, model={model}, "
-                     f"bot={'绑定的Bot#' + str(bot.id) if bot else '默认配置'}")
+                     f"bot={'绑定的Bot#' + str(bot.id) if bot else '默认配置'}, "
+                     f"intent={intent}")
 
         client = AIClient(
             provider=provider,
@@ -158,7 +233,6 @@ def handle_customer_message(open_kfid: str, customer_id: str,
             temperature=temperature,
         )
 
-        # 客服消息限制较短回复，加快响应速度避免会话过期
         reply = client.chat(session.get_messages(), max_tokens=600)
         session.add_message("assistant", reply)
         return reply
@@ -167,21 +241,42 @@ def handle_customer_message(open_kfid: str, customer_id: str,
         return "抱歉，AI服务暂时不可用，请稍后再试。"
 
 
+def _do_transfer_human(open_kfid: str, customer_id: str, bot=None):
+    """执行转人工操作（调用企业微信API变更会话状态）"""
+    from wecom import get_wecom_client
+    client = get_wecom_client()
+    if not client:
+        logger.error("转人工失败: WeComClient不可用")
+        return False
+
+    servicer = ""
+    if bot and getattr(bot, "human_servicer_userid", ""):
+        servicer = bot.human_servicer_userid
+
+    return client.transfer_to_human(open_kfid, customer_id, servicer)
+
+
 def _handle_customer_command(open_kfid: str, content: str, bot=None) -> str:
     """客服消息指令处理"""
     cmd = content.strip()
 
     if cmd == "#clear":
         from ai_client import clear_session
-        # 清除该客服下所有用户的会话
         clear_session(f"kf:{open_kfid}:")
         return "✅ 对话上下文已清除"
 
     if cmd == "#help":
-        return "📖 可用指令：\n#clear - 清除上下文\n#help - 查看帮助\n#about - 关于本服务"
+        help_text = "📖 可用指令：\n#clear - 清除上下文\n#help - 查看帮助\n#about - 关于本服务"
+        if bot and getattr(bot, "enable_human_transfer", False):
+            help_text += "\n#human - 转人工客服\n#ai - 切回AI助手"
+        return help_text
 
     if cmd == "#about":
         bot_name = bot.name if bot else "AI助手"
         return f"您好，我是 {bot_name}，基于 AI 驱动的智能客服。"
+
+    if cmd in ("#human", "#人工", "#转人工", "#客服"):
+        return ("正在为您转接人工客服，请稍候...\n"
+                "如需切回AI助手，请回复 #ai")
 
     return None

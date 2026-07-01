@@ -3,17 +3,19 @@ Bot 管理模块 - 对应原项目的 bot CRUD + Web 聊天
 """
 from __future__ import annotations
 import json
+import logging
 from datetime import datetime, timezone
 from flask import (Blueprint, request, jsonify, render_template,
                    Response, stream_with_context, current_app)
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from flask_login import login_required, current_user
 from models import (db, Bot, BotCustomerBinding, ChatHistory,
-                    UserSession, SessionMessage)
+                    UserSession, SessionMessage, KnowledgeBase)
 from ai_client import AIClient, get_session, clear_session, SessionContext
 from config import Config
 
 bot_bp = Blueprint("bot", __name__)
+logger = logging.getLogger(__name__)
 
 
 # ============ API 接口 ============
@@ -89,7 +91,11 @@ def bot_update(bot_id: int):
     data = request.get_json() or {}
     allowed_fields = ["name", "description", "avatar", "system_prompt",
                       "welcome_msg", "model_type", "model_name",
-                      "temperature", "is_public"]
+                      "temperature", "is_public",
+                      "enable_human_transfer", "human_transfer_keywords",
+                      "human_servicer_userid",
+                      "enable_knowledge_base", "knowledge_top_k",
+                      "intent_rules_text"]
     for field in allowed_fields:
         if field in data:
             setattr(bot, field, data[field])
@@ -270,6 +276,219 @@ def bot_chat_history_clear(bot_id: int):
     return jsonify({"code": 0, "msg": "已清除"})
 
 
+# ============ 知识库管理 API ============
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/list")
+@jwt_required()
+def knowledge_list(bot_id: int):
+    """获取知识库条目列表"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    entries = KnowledgeBase.query.filter_by(bot_id=bot_id).order_by(
+        KnowledgeBase.updated_at.desc()).all()
+    return jsonify({"code": 0, "data": {"list": [e.to_dict() for e in entries]}})
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/create", methods=["POST"])
+@jwt_required()
+def knowledge_create(bot_id: int):
+    """创建知识库条目"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    data = request.get_json() or {}
+    question = (data.get("question") or "").strip()
+    answer = (data.get("answer") or "").strip()
+    if not question or not answer:
+        return jsonify({"code": 400, "msg": "问题和答案不能为空"}), 400
+
+    entry = KnowledgeBase(
+        bot_id=bot_id,
+        title=data.get("title", ""),
+        question=question,
+        answer=answer,
+        keywords=data.get("keywords", ""),
+        is_active=data.get("is_active", True),
+    )
+    db.session.add(entry)
+    db.session.commit()
+    return jsonify({"code": 0, "data": entry.to_dict()})
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/<int:kb_id>/update", methods=["POST"])
+@jwt_required()
+def knowledge_update(bot_id: int, kb_id: int):
+    """更新知识库条目"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    entry = KnowledgeBase.query.filter_by(id=kb_id, bot_id=bot_id).first()
+    if not entry:
+        return jsonify({"code": 404, "msg": "知识条目不存在"}), 404
+
+    data = request.get_json() or {}
+    for field in ["title", "question", "answer", "keywords", "is_active"]:
+        if field in data:
+            setattr(entry, field, data[field])
+    db.session.commit()
+    return jsonify({"code": 0, "data": entry.to_dict()})
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/<int:kb_id>/delete", methods=["POST"])
+@jwt_required()
+def knowledge_delete(bot_id: int, kb_id: int):
+    """删除知识库条目"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    entry = KnowledgeBase.query.filter_by(id=kb_id, bot_id=bot_id).first()
+    if not entry:
+        return jsonify({"code": 404, "msg": "知识条目不存在"}), 404
+
+    db.session.delete(entry)
+    db.session.commit()
+    return jsonify({"code": 0, "msg": "删除成功"})
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/search")
+@jwt_required()
+def knowledge_search(bot_id: int):
+    """测试知识库检索"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    query = request.args.get("q", "")
+    if not query:
+        return jsonify({"code": 400, "msg": "查询词不能为空"}), 400
+
+    from knowledge_base import search_knowledge
+    results = search_knowledge(bot_id, query, top_k=5)
+    return jsonify({"code": 0, "data": {"results": results, "count": len(results)}})
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/import", methods=["POST"])
+@jwt_required()
+def knowledge_import(bot_id: int):
+    """批量导入知识库（支持多文件上传: csv/json/txt/md/xlsx）"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    files = request.files.getlist("files")
+    if not files:
+        return jsonify({"code": 400, "msg": "请至少上传一个文件"}), 400
+
+    from kb_importer import parse_file
+
+    total_imported = 0
+    total_skipped = 0
+    file_results = []
+
+    for f in files:
+        filename = f.filename or "unknown"
+        file_data = f.read()
+        try:
+            items = parse_file(filename, file_data)
+        except ValueError as e:
+            file_results.append({"filename": filename, "status": "error", "msg": str(e)})
+            continue
+        except Exception as e:
+            file_results.append({"filename": filename, "status": "error",
+                                  "msg": f"解析失败: {e}"})
+            continue
+
+        count = 0
+        for item in items:
+            entry = KnowledgeBase(
+                bot_id=bot_id,
+                title=item["title"],
+                question=item["question"],
+                answer=item["answer"],
+                keywords=item["keywords"],
+                is_active=True,
+            )
+            db.session.add(entry)
+            count += 1
+
+        db.session.commit()
+        total_imported += count
+        total_skipped += len(items) - count  # 理论上 cleaned 已过滤，这里应为0
+        file_results.append({
+            "filename": filename,
+            "status": "success",
+            "imported": count,
+            "total": len(items),
+        })
+
+    logger.info(f"知识库批量导入: bot={bot_id}, 导入{total_imported}条, "
+                 f"文件数={len(files)}")
+    return jsonify({
+        "code": 0,
+        "msg": f"导入完成: 成功{total_imported}条",
+        "data": {
+            "total_imported": total_imported,
+            "total_skipped": total_skipped,
+            "file_results": file_results,
+        }
+    })
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/template")
+@jwt_required()
+def knowledge_template(bot_id: int):
+    """下载知识库导入模板 (csv/txt)"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    fmt = request.args.get("format", "csv").lower()
+    from kb_importer import get_template_csv, get_template_txt
+    from flask import Response
+
+    if fmt == "txt":
+        content = get_template_txt()
+        return Response(
+            content,
+            mimetype="text/plain",
+            headers={"Content-Disposition": "attachment; filename=knowledge_template.txt"}
+        )
+    else:
+        content = get_template_csv()
+        return Response(
+            content,
+            mimetype="text/csv",
+            headers={"Content-Disposition": "attachment; filename=knowledge_template.csv"}
+        )
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/clear", methods=["POST"])
+@jwt_required()
+def knowledge_clear(bot_id: int):
+    """清空知识库（删除该Bot下所有条目）"""
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    count = KnowledgeBase.query.filter_by(bot_id=bot_id).delete()
+    db.session.commit()
+    logger.info(f"清空知识库: bot={bot_id}, 删除{count}条")
+    return jsonify({"code": 0, "msg": f"已清空 {count} 条知识"})
+
+
 # ============ 指令处理 ============
 
 def _handle_command(bot: Bot, message: str, user_id: str) -> str | None:
@@ -360,3 +579,13 @@ def bot_chat_page(bot_id: int):
     if not bot:
         return "机器人不存在", 404
     return render_template("chat.html", bot=bot)
+
+
+@bot_bp.route("/bot/<int:bot_id>/knowledge")
+@login_required
+def bot_knowledge_page(bot_id: int):
+    """知识库管理页"""
+    bot = Bot.query.filter_by(id=bot_id, user_id=current_user.id).first()
+    if not bot:
+        return "机器人不存在", 404
+    return render_template("knowledge.html", bot=bot)

@@ -5,25 +5,25 @@
     .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; }
     .page-header h1 { font-size:22px; }
 
-    .info-bar { background:var(--card-bg); border-radius:12px; padding:16px 24px;
+    .info-bar { background:var(--bg-card); border-radius:12px; padding:16px 24px;
                 margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04);
                 display:flex; align-items:center; gap:16px; }
-    .info-bar .badge { background:var(--primary); color:#fff; padding:2px 10px;
+    .info-bar .badge { background:var(--color-primary); color:#fff; padding:2px 10px;
                        border-radius:12px; font-size:12px; }
     .info-bar .info-text { font-size:13px; color:var(--text-secondary); }
 
-    .section { background:var(--card-bg); border-radius:12px; padding:24px;
+    .section { background:var(--bg-card); border-radius:12px; padding:24px;
                margin-bottom:20px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
     .section h2 { font-size:16px; margin:0 0 16px; }
 
     table { width:100%; border-collapse:collapse; }
-    th, td { text-align:left; padding:12px; font-size:13px; border-bottom:1px solid var(--border); }
+    th, td { text-align:left; padding:12px; font-size:13px; border-bottom:1px solid var(--border-color); }
     th { font-weight:500; color:var(--text-secondary); }
     .empty-state { text-align:center; padding:40px 0; color:var(--text-secondary); font-size:14px; }
 
     .btn { padding:6px 16px; border-radius:6px; font-size:13px; cursor:pointer; border:none; }
-    .btn-primary { background:var(--primary); color:#fff; }
-    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text-primary); }
+    .btn-primary { background:var(--color-primary); color:#fff; }
+    .btn-outline { background:transparent; border:1px solid var(--border-color); color:var(--text-primary); }
     .btn-sm { padding:4px 12px; font-size:12px; }
     .btn:disabled { opacity:.5; cursor:not-allowed; }
 
@@ -40,13 +40,13 @@
     .modal-overlay { display:none; position:fixed; top:0;left:0;right:0;bottom:0;
                      background:rgba(0,0,0,.4); z-index:9990; justify-content:center; align-items:center; }
     .modal-overlay.active { display:flex; }
-    .modal { background:var(--card-bg); border-radius:12px; padding:24px 28px; min-width:380px;
+    .modal { background:var(--bg-card); border-radius:12px; padding:24px 28px; min-width:380px;
              max-width:480px; box-shadow:0 8px 32px rgba(0,0,0,.15); }
     .modal h3 { margin:0 0 16px; font-size:16px; }
     .modal .form-group { margin-bottom:12px; }
     .modal .form-group label { display:block; font-size:13px; margin-bottom:4px; }
     .modal .form-group select, .modal .form-group input { width:100%; padding:8px 12px;
-        border:1px solid var(--border); border-radius:6px; font-size:13px;
+        border:1px solid var(--border-color); border-radius:6px; font-size:13px;
         background:var(--bg); color:var(--text-primary); }
     .modal .modal-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
 </style>
@@ -54,7 +54,7 @@
 
 {% block content %}
 <div class="page-header">
-    <h1>💬 客服账号管理</h1>
+    <h1><i class="fa-solid fa-comments"></i> 客服账号管理</h1>
     <div style="display:flex;gap:8px;">
         <button class="btn btn-primary" onclick="fetchCustomers()">🔄 同步客服列表</button>
         <button class="btn btn-outline" onclick="showBindModal()">🔗 绑定Bot</button>
@@ -71,7 +71,7 @@
 
 <!-- 客服账号列表 -->
 <div class="section">
-    <h2>📋 企业微信客服账号</h2>
+    <h2><i class="fa-solid fa-list-check"></i> 企业微信客服账号</h2>
     <div id="customer-list">
         <div class="empty-state">点击「同步客服列表」从企业微信获取客服账号</div>
     </div>
@@ -125,7 +125,7 @@ async function fetchCustomers() {
         if (data.code === 0) {
             customerList = data.data.list || [];
             renderCustomerList();
-            showToast('✅ 同步成功，共 ' + customerList.length + ' 个客服', 'success');
+            showToast('<i class="fa-solid fa-circle-check"></i> 同步成功，共 ' + customerList.length + ' 个客服', 'success');
         } else {
             showToast('同步失败: ' + (data.msg || '请确认企业微信配置正确'), 'error');
         }
@@ -242,7 +242,7 @@ async function doBind() {
         });
         const data = await resp.json();
         if (data.code === 0) {
-            showToast('✅ 绑定成功', 'success');
+            showToast('<i class="fa-solid fa-circle-check"></i> 绑定成功', 'success');
             closeBindModal();
             loadBindings();
         } else {
@@ -267,7 +267,7 @@ async function unbind(botId, kfid) {
         });
         const data = await resp.json();
         if (data.code === 0) {
-            showToast('✅ 解绑成功', 'success');
+            showToast('<i class="fa-solid fa-circle-check"></i> 解绑成功', 'success');
             loadBindings();
         } else {
             showToast(data.msg || '解绑失败', 'error');
@@ -279,7 +279,7 @@ async function unbind(botId, kfid) {
 
 function showToast(msg, type) {
     const toast = document.getElementById('toast');
-    toast.textContent = msg;
+    toast.innerHTML = msg;
     toast.className = 'toast ' + type;
     toast.style.display = 'block';
     setTimeout(() => { toast.style.display = 'none'; }, 3000);
