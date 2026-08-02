@@ -4,6 +4,7 @@ Bot 管理模块 - 对应原项目的 bot CRUD + Web 聊天
 from __future__ import annotations
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from flask import (Blueprint, request, jsonify, render_template,
                    Response, stream_with_context, current_app)
@@ -95,7 +96,7 @@ def bot_update(bot_id: int):
                       "enable_human_transfer", "human_transfer_keywords",
                       "human_servicer_userid",
                       "enable_knowledge_base", "knowledge_top_k",
-                      "intent_rules_text"]
+                      "intent_rules_text", "enable_ai_intent"]
     for field in allowed_fields:
         if field in data:
             setattr(bot, field, data[field])
@@ -190,7 +191,134 @@ def bot_chat(bot_id: int):
         if cmd_result is not None:
             return jsonify({"code": 0, "data": {"reply": cmd_result, "type": "text"}})
 
-    # 保存用户消息
+    # ── 1. 意图识别（规则 + 可选 AI）──
+    from intent_detector import (
+        detect_intent_with_ai, get_greeting_reply, get_out_of_scope_reply,
+        INTENT_GREETING, INTENT_KB_QUERY,
+        INTENT_CHITCHAT, INTENT_OUT_OF_SCOPE, INTENT_TRANSFER_HUMAN,
+        INTENT_GUIDE_TRANSFER,
+    )
+    from transfer_state import is_taken_over, simulate_servicer_reply
+
+    # ── 1.0 接管模式：会话处于模拟人工接管中时，用户消息走"模拟客服"分支 ──
+    if is_taken_over(bot_id, user_id):
+        # 保存用户消息
+        db.session.add(ChatHistory(
+            bot_id=bot_id, user_identity=str(user_id),
+            role="user", content=message,
+        ))
+        # 模拟客服回复
+        reply = simulate_servicer_reply(message, bot)
+        db.session.add(ChatHistory(
+            bot_id=bot_id, user_identity=str(user_id),
+            role="assistant", content=reply,
+        ))
+        db.session.commit()
+        return jsonify({
+            "code": 0,
+            "data": {
+                "reply": reply,
+                "type": "human_servicer",
+                "kb_hit": 0,
+            }
+        })
+
+    intent = detect_intent_with_ai(message, bot)
+    logger.info(f"[Web Chat] 意图: {intent}, message={message[:30]}")
+
+    # 问候语直接返回
+    if intent == INTENT_GREETING:
+        greeting = get_greeting_reply(message, bot)
+        return jsonify({"code": 0, "data": {"reply": greeting, "type": "text"}})
+
+    # 超范围直接返回
+    if intent == INTENT_OUT_OF_SCOPE:
+        return jsonify({"code": 0,
+                        "data": {"reply": get_out_of_scope_reply(), "type": "text"}})
+
+    # ── 1b. 转人工（Web 端模拟模式）──
+    #   Web 端没有真实企微通道，这里仅做"模拟接管"：
+    #   - 返回结构化 type=transfer_human 让前端渲染专属卡片
+    #   - 写一份模拟客服欢迎语
+    #   - 后端维护一个 session 状态：接管中 → 后续消息不走 AI
+    if intent == INTENT_TRANSFER_HUMAN:
+        from transfer_state import take_over, get_servicer_name
+        take_over(bot_id, user_id)
+        servicer_name = get_servicer_name(bot)
+        welcome = (
+            f"✅ 已为您转接【{servicer_name}】\n\n"
+            f"模拟人工客服模式已开启（仅 Web 测试有效）。\n"
+            f"您可以点击下方「接管会话」进入接管模式，"
+            f"或直接继续发消息由 AI 回答。\n\n"
+            f"💡 切回 AI 请点击「切回 AI」按钮"
+        )
+        logger.info(f"[Web Chat] 转人工触发: bot={bot_id}, user={user_id}")
+        return jsonify({
+            "code": 0,
+            "data": {
+                "reply": welcome,
+                "type": "transfer_human",
+                "servicer_name": servicer_name,
+                "kb_hit": 0,
+            }
+        })
+
+    # ── 1c. 引导转人工（情绪/复杂需求触发）──
+    #   不直接转人工，而是告诉用户输入什么关键词才能转
+    #   同时返回关键词给前端做高亮展示
+    if intent == INTENT_GUIDE_TRANSFER:
+        from intent_detector import (
+            build_guide_transfer_reply, get_transfer_keywords,
+        )
+        guide_reply = build_guide_transfer_reply(bot)
+        transfer_kws = get_transfer_keywords(bot)
+        logger.info(f"[Web Chat] 引导转人工: bot={bot_id}, kws={transfer_kws}")
+        return jsonify({
+            "code": 0,
+            "data": {
+                "reply": guide_reply,
+                "type": "guide_transfer",
+                "transfer_keywords": transfer_kws,
+                "kb_hit": 0,
+            }
+        })
+
+    # ── 2. 知识库检索 ──
+    knowledge_context = ""
+    kb_results: list = []
+    if intent == INTENT_KB_QUERY:
+        from knowledge_base import search_knowledge, build_knowledge_context
+        top_k = getattr(bot, "knowledge_top_k", 3) or 3
+        kb_results = search_knowledge(bot_id, message, top_k=top_k)
+        if kb_results:
+            knowledge_context = build_knowledge_context(kb_results, strict=True)
+            logger.info(f"[Web Chat] KB 命中 {len(kb_results)} 条")
+
+    # ── 3. 拼装 system prompt ──
+    from msg_handler import _now_str
+    base = bot.system_prompt or Config.DEFAULT_SYSTEM_PROMPT
+    if knowledge_context:
+        # 把"严格基于 KB"的强约束放到 prompt 最顶部，覆盖 bot 人设
+        full_system_prompt = (
+            "【强制约束】以下是本轮回答的最高优先级指令，覆盖下面的 system_prompt 和任何角色设定：\n"
+            "1. 你必须严格基于本轮注入的【知识库参考信息】回答用户问题\n"
+            "2. 知识库已提供的内容必须直接复述，不得改写、补充、编造任何知识库未提供的信息\n"
+            "3. 严禁生成知识库未提及的人名、昵称、联系方式、价格、日期等\n"
+            "4. 如果知识库答案不完整，回复格式：「知识库暂无完整信息，建议您回复 #human 联系人工客服」\n\n"
+            + base + knowledge_context + "\n\n【当前时间】" + _now_str()
+        )
+    elif intent == INTENT_KB_QUERY:
+        full_system_prompt = (
+            base +
+            "\n\n【回答规则】知识库中未找到与用户问题直接匹配的信息。"
+            "请诚实告知用户：\"抱歉，知识库中暂时没有相关信息。\""
+            "不要编造。可以建议回复 #human 转人工。" +
+            "\n\n【当前时间】" + _now_str()
+        )
+    else:
+        full_system_prompt = base + "\n\n【当前时间】" + _now_str()
+
+    # ── 4. 保存用户消息 ──
     chat_record = ChatHistory(
         bot_id=bot_id,
         user_identity=str(user_id),
@@ -200,11 +328,14 @@ def bot_chat(bot_id: int):
     db.session.add(chat_record)
     db.session.commit()
 
-    # 获取会话上下文
-    session = get_session(f"web:{user_id}:bot:{bot_id}", bot.system_prompt)
+    # ── 5. 获取会话上下文 ──
+    # KB 命中时强制创建新 session，确保带强约束的新 prompt 生效
+    session = get_session(f"web:{user_id}:bot:{bot_id}", full_system_prompt,
+                          force_new=bool(kb_results))
     session.add_message("user", message)
+    session.trim_to_token_limit(max_messages=10)
 
-    # 流式响应
+    # ── 6. 流式响应 ──
     client = AIClient(provider=bot.model_type, model=bot.model_name,
                       temperature=bot.temperature)
 
@@ -213,12 +344,11 @@ def bot_chat(bot_id: int):
         try:
             for chunk in client.chat_stream(session.get_messages()):
                 full_reply += chunk
-                yield f"data: {json.dumps({'chunk': chunk})}\n\n"
+                yield f"data: {json.dumps({'chunk': chunk, 'kb_hit': len(kb_results)})}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
         finally:
             session.add_message("assistant", full_reply)
-            # 保存回复
             assistant_record = ChatHistory(
                 bot_id=bot_id,
                 user_identity=str(user_id),
@@ -274,6 +404,114 @@ def bot_chat_history_clear(bot_id: int):
     db.session.commit()
     clear_session(f"web:{user_id}:bot:{bot_id}")
     return jsonify({"code": 0, "msg": "已清除"})
+
+
+# ============ 模拟人工接管（Web 端调试用）============
+
+@bot_bp.route("/api/bot/<int:bot_id>/chat/transfer", methods=["POST"])
+@jwt_required()
+def bot_chat_transfer(bot_id: int):
+    """
+    切换模拟人工接管状态
+    body: {"action": "take_over" | "release" | "status"}
+    """
+    from transfer_state import (
+        take_over, release, is_taken_over, get_status, get_servicer_name,
+    )
+
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.get(bot_id)
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    data = request.get_json() or {}
+    action = (data.get("action") or "status").strip()
+    servicer_name = get_servicer_name(bot)
+
+    if action == "take_over":
+        take_over(bot_id, user_id, servicer_name)
+        return jsonify({
+            "code": 0, "msg": "已进入模拟人工接管模式",
+            "data": {
+                "taken_over": True,
+                "servicer_name": servicer_name,
+            }
+        })
+
+    if action == "release":
+        was_taken = release(bot_id, user_id)
+        return jsonify({
+            "code": 0, "msg": "已切回 AI 助手" if was_taken else "未处于接管状态",
+            "data": {
+                "taken_over": False,
+                "servicer_name": servicer_name,
+            }
+        })
+
+    # 默认查询状态
+    status = get_status(bot_id, user_id)
+    return jsonify({
+        "code": 0,
+        "data": {
+            "taken_over": is_taken_over(bot_id, user_id),
+            "servicer_name": servicer_name,
+            "status": status,
+        }
+    })
+
+
+# ============ 意图识别测试 API ============
+
+@bot_bp.route("/api/bot/<int:bot_id>/intent/test")
+@jwt_required()
+def intent_test(bot_id: int):
+    """测试意图识别（供 Bot 详情页调试用）
+    GET /api/bot/<id>/intent/test?query=xxx
+    返回：
+      - intent: 意图类型
+      - source: rule / ai / cache
+      - knowledge_hits: 知识库命中条数
+      - knowledge_titles: 命中的标题列表
+    """
+    from intent_detector import detect_intent_with_ai
+    from knowledge_base import search_knowledge
+
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    query = (request.args.get("query") or "").strip()
+    if not query:
+        return jsonify({"code": 400, "msg": "query 不能为空"}), 400
+
+    # 1. 意图识别
+    intent = detect_intent_with_ai(query, bot)
+    enable_ai = bool(getattr(bot, "enable_ai_intent", False))
+    source = "rule"  # 默认值
+    if intent in ("kb_query", "chitchat", "out_of_scope"):
+        source = "ai" if enable_ai else "rule"
+    elif intent in ("greeting", "transfer_human"):
+        source = "rule"
+    else:
+        source = "rule"
+
+    # 2. 知识库检索（用于调试）
+    top_k = getattr(bot, "knowledge_top_k", 3) or 3
+    kb_results = search_knowledge(bot_id, query, top_k=top_k)
+
+    return jsonify({
+        "code": 0,
+        "data": {
+            "query": query,
+            "intent": intent,
+            "source": source,
+            "enable_ai_intent": enable_ai,
+            "knowledge_hits": len(kb_results),
+            "knowledge_titles": [r["title"] for r in kb_results if r.get("title")],
+            "knowledge_scores": [r["score"] for r in kb_results],
+        }
+    })
 
 
 # ============ 知识库管理 API ============
@@ -446,17 +684,26 @@ def knowledge_import(bot_id: int):
 
 
 @bot_bp.route("/api/bot/<int:bot_id>/knowledge/template")
-@jwt_required()
 def knowledge_template(bot_id: int):
-    """下载知识库导入模板 (csv/txt)"""
-    user_id = int(get_jwt_identity())
-    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    """下载知识库导入模板 (csv/txt)
+
+    注意：此接口允许匿名访问（通过临时 download_token 鉴权），
+    因为 <a href> 浏览器导航无法附带 Authorization Header。
+    鉴权逻辑在 knowledge_template_token() 中完成。
+    """
+    from kb_importer import get_template_csv, get_template_txt
+    from flask import Response
+
+    # 验证临时 token
+    token = request.args.get("token", "")
+    if not _verify_download_token(bot_id, token):
+        return jsonify({"code": 401, "msg": "Unauthorized"}), 401
+
+    bot = Bot.query.get(bot_id)
     if not bot:
         return jsonify({"code": 404, "msg": "机器人不存在"}), 404
 
     fmt = request.args.get("format", "csv").lower()
-    from kb_importer import get_template_csv, get_template_txt
-    from flask import Response
 
     if fmt == "txt":
         content = get_template_txt()
@@ -474,6 +721,62 @@ def knowledge_template(bot_id: int):
         )
 
 
+# 临时下载 token 存储（内存，进程级）
+# 格式: {token: {"bot_id": int, "expire": timestamp}}
+_download_tokens: dict = {}
+_DOWNLOAD_TOKEN_TTL = 300  # 5 分钟
+
+
+def _generate_download_token(bot_id: int) -> str:
+    """生成临时下载 token（短时有效，仅用于模板/媒体代理等浏览器无法设 header 的场景）"""
+    import secrets
+    token = secrets.token_urlsafe(32)
+    _download_tokens[token] = {
+        "bot_id": bot_id,
+        "expire": time.time() + _DOWNLOAD_TOKEN_TTL,
+    }
+    # 清理过期
+    now = time.time()
+    expired = [k for k, v in _download_tokens.items() if v["expire"] <= now]
+    for k in expired:
+        _download_tokens.pop(k, None)
+    return token
+
+
+def _verify_download_token(bot_id: int, token: str) -> bool:
+    """校验临时下载 token"""
+    if not token:
+        return False
+    item = _download_tokens.get(token)
+    if not item:
+        return False
+    if item["expire"] < time.time():
+        _download_tokens.pop(token, None)
+        return False
+    if item["bot_id"] != bot_id:
+        return False
+    return True
+
+
+@bot_bp.route("/api/bot/<int:bot_id>/knowledge/template-url")
+@jwt_required()
+def knowledge_template_token(bot_id: int):
+    """生成模板下载的临时 URL（前端 JS 调用获取后跳转）
+
+    GET /api/bot/<id>/knowledge/template-url?format=csv
+    返回: {"code":0, "data":{"url":"/api/bot/<id>/knowledge/template?token=xxx&format=csv"}}
+    """
+    user_id = int(get_jwt_identity())
+    bot = Bot.query.filter_by(id=bot_id, user_id=user_id).first()
+    if not bot:
+        return jsonify({"code": 404, "msg": "机器人不存在"}), 404
+
+    fmt = request.args.get("format", "csv").lower()
+    token = _generate_download_token(bot_id)
+    url = f"/api/bot/{bot_id}/knowledge/template?token={token}&format={fmt}"
+    return jsonify({"code": 0, "data": {"url": url, "expires_in": _DOWNLOAD_TOKEN_TTL}})
+
+
 @bot_bp.route("/api/bot/<int:bot_id>/knowledge/clear", methods=["POST"])
 @jwt_required()
 def knowledge_clear(bot_id: int):
@@ -487,6 +790,50 @@ def knowledge_clear(bot_id: int):
     db.session.commit()
     logger.info(f"清空知识库: bot={bot_id}, 删除{count}条")
     return jsonify({"code": 0, "msg": f"已清空 {count} 条知识"})
+
+
+# ============ 仪表盘统计 API ============
+
+@bot_bp.route("/api/bot/dashboard-stats")
+@login_required
+def dashboard_stats():
+    """仪表盘统计数据 - 供 dashboard.html 前端 JS 调用"""
+    from models import KfMessage, SystemConfig
+    from datetime import date
+
+    # 今日对话数：统计今日不重复客户数（从客服消息表）
+    today_start = datetime.now().replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    today_customers = db.session.query(
+        db.func.count(db.func.distinct(KfMessage.customer_id))
+    ).filter(
+        KfMessage.direction == "in",
+        KfMessage.created_at >= today_start
+    ).scalar() or 0
+
+    # 当前模型
+    current_model = SystemConfig.get_db_value("openai_model", "-")
+
+    # 服务状态：简单检查企微配置是否完整
+    corp_id = SystemConfig.get_db_value("wecom_corp_id", "")
+    agent_id = SystemConfig.get_db_value("wecom_agent_id", "")
+    service_status = "运行中" if (corp_id and agent_id) else "未配置"
+
+    # 额外统计
+    today_msg_count = KfMessage.query.filter(
+        KfMessage.created_at >= today_start,
+        KfMessage.direction == "in"
+    ).count()
+
+    return jsonify({
+        "code": 0,
+        "data": {
+            "today_conversations": today_customers,   # 今日对话数（去重客户）
+            "today_messages": today_msg_count,         # 今日消息数
+            "current_model": current_model,            # 当前AI模型
+            "service_status": service_status,          # 服务状态
+        }
+    })
 
 
 # ============ 指令处理 ============

@@ -260,11 +260,13 @@
     .mobile-session-toggle { display: none; }
 </style>
 <style>
-    /* 聊天页面专用：当 main-content 包含 kefu-layout 时，去除默认 padding 占满空间 */
-    .main-content:has(.kefu-layout) {
-        padding: 0;
-        height: calc(100vh - var(--topbar-height));
-        overflow: hidden;
+    /* 聊天页面专用：用 ID 选择器 + !important 确保覆盖全局 .main-content 默认样式
+       和 media query 中的 padding 覆盖，保证高度固定、padding 归零 */
+    #main-content {
+        padding: 0 !important;
+        height: calc(100vh - var(--topbar-height)) !important;
+        min-height: calc(100vh - var(--topbar-height)) !important;
+        overflow: hidden !important;
     }
 </style>
 {% endblock %}
@@ -298,7 +300,7 @@
             <p style="font-size:12px;">接管会话后，AI将停止自动回复，由您手动处理</p>
         </div>
 
-        <div id="chat-content" style="display:none;flex:1;flex-direction:column;">
+        <div id="chat-content" style="display:none;flex:1;flex-direction:column;min-height:0;overflow:hidden;">
             <!-- 聊天头部 -->
             <div class="chat-header" id="chat-header">
                 <div style="display:flex;align-items:center;gap:8px;min-width:0;">
@@ -975,28 +977,6 @@ document.addEventListener("DOMContentLoaded", () => {
         requestNotiPermission();
         document.removeEventListener("click", initAudioOnce);
     }, { once: true });
-
-    // :has() 兼容性回退：不支持时用 JS 给 main-content 添加类去除 padding
-    const mainContent = document.querySelector(".main-content");
-    if (mainContent && mainContent.querySelector(".kefu-layout")) {
-        // 检测是否支持 :has()（创建测试元素）
-        try {
-            const test = document.createElement("div");
-            test.innerHTML = "<div><div></div></div>";
-            // 如果 :has() 生效，querySelector 不会返回 null
-            const supportsHas = test.querySelector("div:has(div)") !== null;
-            if (!supportsHas) {
-                mainContent.style.padding = "0";
-                mainContent.style.height = "calc(100vh - var(--topbar-height))";
-                mainContent.style.overflow = "hidden";
-            }
-        } catch (e) {
-            // 保守回退
-            mainContent.style.padding = "0";
-            mainContent.style.height = "calc(100vh - var(--topbar-height))";
-            mainContent.style.overflow = "hidden";
-        }
-    }
 });
 
 // 小屏幕切换会话列表

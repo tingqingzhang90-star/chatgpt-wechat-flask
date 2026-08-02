@@ -5,7 +5,7 @@ import logging
 from flask import (Blueprint, request, jsonify, render_template, current_app)
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from flask_login import login_required
-from models import db, BotCustomerBinding, SystemConfig
+from models import db, BotCustomerBinding, SystemConfig, to_bj_iso
 from config import set_config_cache, clear_config_cache
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ def list_customers():
             "bot_id": b.bot_id,
             "open_kfid": b.open_kfid,
             "bot_name": b.bot.name if b.bot else "",
-            "created_at": b.created_at.isoformat() if b.created_at else None,
+            "created_at": to_bj_iso(b.created_at),
         })
     return jsonify({"code": 0, "data": {"list": result, "total": len(result)}})
 

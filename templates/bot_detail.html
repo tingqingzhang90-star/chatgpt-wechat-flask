@@ -185,6 +185,15 @@
     <h2><i class="fa-solid fa-diagram-project"></i> 意图识别配置</h2>
     <form id="intent-form">
         <div class="form-group">
+            <label><input type="checkbox" name="enable_ai_intent" {% if bot.enable_ai_intent %}checked{% endif %}> 启用 AI 辅助意图识别</label>
+            <div class="form-hint">
+                开启后，对规则无法判定的消息会调用 AI 进一步细分：
+                <code>kb_query</code>(查知识库) / <code>chitchat</code>(闲聊) / <code>out_of_scope</code>(超范围)
+                <br>
+                <strong>⚠️</strong> 启用会消耗额外 token；默认关闭，规则层已能覆盖大部分场景。
+            </div>
+        </div>
+        <div class="form-group">
             <label>自定义意图规则</label>
             <textarea name="intent_rules_text" rows="6" style="width:100%;font-family:monospace;font-size:13px;" placeholder="每行一条规则，格式：意图名:关键词1,关键词2&#10;示例：&#10;refund:退货,退款,换货,售后&#10;shipping:物流,发货,快递,几天到&#10;invoice:发票,税号,抬头&#10;product:产品,参数,价格,型号">{{ bot.intent_rules_text or '' }}</textarea>
             <div class="form-hint">
@@ -195,7 +204,11 @@
         </div>
         <p class="success-msg" id="intent-msg"><i class="fa-solid fa-circle-check"></i> 保存成功</p>
         <button type="submit" class="btn btn-primary">保存意图识别配置</button>
+        <button type="button" class="btn btn-outline" onclick="testIntentDetection()" style="margin-left:8px;">
+            <i class="fa-solid fa-flask"></i> 测试意图识别
+        </button>
     </form>
+    <div id="intent-test-result" style="display:none;margin-top:16px;padding:12px;background:#f5f5f5;border-radius:6px;font-family:monospace;font-size:13px;"></div>
 </div>
 
 <script>
@@ -356,8 +369,39 @@ document.getElementById("intent-form").addEventListener("submit", async (e) => {
     const f = e.target;
     await saveField({
         intent_rules_text: f.intent_rules_text.value,
+        enable_ai_intent: f.enable_ai_intent.checked,
     }, document.getElementById("intent-msg"));
 });
+
+async function testIntentDetection() {
+    const query = prompt("请输入要测试的消息：");
+    if (!query) return;
+    const resultEl = document.getElementById("intent-test-result");
+    resultEl.style.display = "block";
+    resultEl.innerHTML = "正在识别...";
+    try {
+        const resp = await fetch(`/api/bot/${BOT_ID}/intent/test?query=${encodeURIComponent(query)}`, {
+            headers: {"Authorization": "Bearer " + TOKEN}
+        });
+        const r = await resp.json();
+        if (r.code === 0) {
+            const data = r.data;
+            resultEl.innerHTML =
+                `<strong>输入:</strong> ${query}<br>` +
+                `<strong>意图:</strong> <code>${data.intent}</code> ` +
+                `<small>(来源: ${data.source})</small><br>` +
+                (data.knowledge_hits !== undefined ?
+                    `<strong>知识库命中:</strong> ${data.knowledge_hits} 条 ` +
+                    (data.knowledge_titles.length ?
+                        `(${data.knowledge_titles.join(" / ")})` : "(无)")
+                    : "");
+        } else {
+            resultEl.innerHTML = `<span style="color:red;">错误: ${r.msg}</span>`;
+        }
+    } catch (e) {
+        resultEl.innerHTML = `<span style="color:red;">请求异常: ${e}</span>`;
+    }
+}
 
 async function bindCustomer() {
     const openKfId = document.getElementById("bind-input").value.trim();

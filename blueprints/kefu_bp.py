@@ -9,7 +9,7 @@ from flask import (Blueprint, request, jsonify, render_template,
                    Response, current_app)
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from flask_login import login_required
-from models import db, KfMessage, BotCustomerBinding, Bot
+from models import db, KfMessage, BotCustomerBinding, Bot, to_bj_iso
 from sqlalchemy import func, desc
 
 logger = logging.getLogger(__name__)
@@ -162,7 +162,7 @@ def list_sessions():
             "bot_name": bot_name,
             "last_msgtype": msg.msgtype,
             "last_content": summary,
-            "last_time": msg.created_at.isoformat() if msg.created_at else None,
+            "last_time": to_bj_iso(msg.created_at),
             "unread_count": unread_count,
             "is_handling": key in _agent_handling_sessions,
             "handling_agent": handling.get("agent", "") if handling else "",

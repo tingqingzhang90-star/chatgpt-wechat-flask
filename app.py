@@ -51,6 +51,21 @@ def create_app():
         _migrate_schema()
         _init_prompt_templates()
 
+    # ── Jinja2 过滤器：统一渲染北京时间 ──
+    from datetime import timezone, timedelta
+    _BJ_TZ = timezone(timedelta(hours=8))
+
+    @app.template_filter("bjtime")
+    def _bjtime_filter(dt, fmt="%m-%d %H:%M"):
+        """把 datetime 强制转成北京时间 (UTC+8) 再格式化。
+        处理 ORM 读出 naive datetime（SQLite 不带 tzinfo，但写入时是 UTC）的场景。
+        """
+        if dt is None:
+            return ""
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_BJ_TZ).strftime(fmt)
+
     # 启动超时会话检查后台线程
     from wecom import start_session_timeout_checker
     start_session_timeout_checker(app)
@@ -72,6 +87,7 @@ def _migrate_schema():
         "enable_knowledge_base": "BOOLEAN DEFAULT 0",
         "knowledge_top_k": "INTEGER DEFAULT 3",
         "intent_rules_text": "TEXT DEFAULT ''",
+        "enable_ai_intent": "BOOLEAN DEFAULT 0",
     }
     for col, col_def in new_bot_cols.items():
         if col not in bot_columns:

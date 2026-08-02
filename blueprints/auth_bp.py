@@ -4,7 +4,7 @@
 from flask import Blueprint, request, jsonify, render_template, redirect, url_for
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from flask_login import login_user, logout_user, login_required, current_user
-from models import User
+from models import User, to_bj_iso
 from extensions import db
 
 auth_bp = Blueprint("auth", __name__)
@@ -97,6 +97,6 @@ def user_detail():
             "id": user.id,
             "email": user.email,
             "is_admin": user.is_admin,
-            "created_at": user.created_at.isoformat() if user.created_at else None,
+            "created_at": to_bj_iso(user.created_at),
         }
     })

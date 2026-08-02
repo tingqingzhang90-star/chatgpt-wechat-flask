@@ -1,8 +1,29 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from extensions import db
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
+
+
+# ── 时区辅助 ──
+# 系统中所有时间字段统一以 UTC 写入数据库，序列化给前端时一律转成北京时间 (UTC+8)
+# 原因：SQLite/MySQL 的 DateTime 列不携带 tzinfo，naive datetime 被前端 JS 当作本地时间解析会偏差 8 小时
+BJ_TZ = timezone(timedelta(hours=8))
+TZ_BEIJING_LABEL = "+08:00"
+
+
+def to_bj_iso(dt):
+    """把任意 datetime 转成带 '+08:00' 后缀的 ISO 字符串，供前端 JS 正确解析。
+
+    - dt 为 None      -> None
+    - dt 有 tzinfo    -> 转到北京时间后格式化（带 +08:00）
+    - dt 是 naive     -> 当作 UTC 补救（兼容 SQLite 存出来没 tzinfo 的场景），再转北京时间
+    """
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(BJ_TZ).isoformat()
 
 
 class User(db.Model, UserMixin):
@@ -51,6 +72,7 @@ class Bot(db.Model):
     knowledge_top_k = db.Column(db.Integer, default=3)  # 检索返回条数
     # ── 意图识别配置 ──
     intent_rules_text = db.Column(db.Text, default="")  # 自定义意图规则，格式：意图名:关键词1,关键词2
+    enable_ai_intent = db.Column(db.Boolean, default=False)  # 启用 AI 辅助意图识别（kb_query/chitchat/out_of_scope 细化）
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc),
                            onupdate=lambda: datetime.now(timezone.utc))
@@ -81,7 +103,8 @@ class Bot(db.Model):
             "enable_knowledge_base": self.enable_knowledge_base,
             "knowledge_top_k": self.knowledge_top_k,
             "intent_rules_text": self.intent_rules_text,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "enable_ai_intent": getattr(self, "enable_ai_intent", False),
+            "created_at": to_bj_iso(self.created_at),
             "bindings": [b.to_dict() for b in self.customer_bindings.all()],
         }
 
@@ -131,7 +154,7 @@ class ChatHistory(db.Model):
             "role": self.role,
             "content": self.content,
             "model_name": self.model_name,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": to_bj_iso(self.created_at),
         }
 
     def __repr__(self):
@@ -309,7 +332,7 @@ class KnowledgeBase(db.Model):
             "answer": self.answer,
             "keywords": self.keywords,
             "is_active": self.is_active,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": to_bj_iso(self.created_at),
         }
 
     def __repr__(self):
@@ -353,7 +376,7 @@ class KfMessage(db.Model):
             "media_id": self.media_id,
             "extra": extra,
             "is_ai_reply": self.is_ai_reply,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": to_bj_iso(self.created_at),
         }
 
     def __repr__(self):

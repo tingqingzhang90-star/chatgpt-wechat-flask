@@ -36,6 +36,72 @@
     .welcome-msg .icon { font-size:48px; margin-bottom:12px; }
     .cmd-hint { font-size:11px; color:var(--text-muted); text-align:center; padding:8px 0 0; }
     .cmd-hint code { background:var(--bg-secondary); padding:1px 4px; border-radius:3px; }
+
+    /* 接管控制面板 */
+    .transfer-panel {
+        margin: 0 0 8px; padding:10px 14px;
+        background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+        border: 1px solid #f59e0b; border-radius:8px;
+        display:flex; align-items:center; justify-content:space-between; gap:10px;
+        font-size:13px;
+    }
+    .transfer-panel.taken { background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%); border-color:#10b981; }
+    .transfer-panel .label { font-weight:600; }
+    .transfer-panel .label .badge {
+        font-size:11px; padding:2px 6px; border-radius:4px;
+        background:rgba(255,255,255,.6); margin-right:6px;
+    }
+    .transfer-panel button {
+        background:#fff; border:1px solid currentColor; padding:4px 12px;
+        border-radius:6px; cursor:pointer; font-size:12px;
+    }
+    .transfer-panel.taken button { color:#065f46; }
+    .transfer-panel:not(.taken) button { color:#92400e; }
+
+    /* 接管卡片气泡 */
+    .msg-transfer {
+        align-self:center; max-width:90%;
+        padding:14px 18px; border-radius:12px;
+        background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+        border: 1px solid #f59e0b;
+        font-size:13px; line-height:1.6;
+        box-shadow:0 1px 4px rgba(245,158,11,.15);
+    }
+    .msg-transfer .title { font-weight:700; color:#92400e; margin-bottom:6px; }
+    .msg-transfer .sub { color:#78350f; font-size:12px; }
+
+    /* 引导转人工卡片 */
+    .msg-guide-transfer {
+        align-self:center; max-width:90%;
+        padding:14px 18px; border-radius:12px;
+        background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%);
+        border: 1px solid #3b82f6;
+        font-size:13px; line-height:1.6;
+        box-shadow:0 1px 4px rgba(59,130,246,.15);
+    }
+    .msg-guide-transfer .title { font-weight:700; color:#1e40af; margin-bottom:8px; }
+    .msg-guide-transfer .body { color:#1e3a8a; white-space:pre-wrap; }
+    .msg-guide-transfer .keywords { margin-top:10px; padding-top:10px;
+        border-top:1px dashed #93c5fd; }
+    .msg-guide-transfer .keywords-label { font-size:11px; color:#1e40af; margin-bottom:6px; }
+    .msg-guide-transfer .kw {
+        display:inline-block; padding:4px 10px; margin:0 4px 4px 0;
+        background:#fff; color:#1e40af; border:1px solid #3b82f6;
+        border-radius:14px; font-size:12px; font-weight:600;
+        cursor:pointer; transition:all .15s;
+    }
+    .msg-guide-transfer .kw:hover {
+        background:#3b82f6; color:#fff;
+        transform:translateY(-1px);
+    }
+    .msg-guide-transfer .kw-hint { font-size:11px; color:#6b7280; margin-top:4px; }
+
+    /* 模拟客服气泡 */
+    .msg-human { align-self:flex-start; background:#fff7ed; color:#9a3412;
+                 border-bottom-left-radius:4px; border-left:3px solid #f97316; }
+    .msg-human::before {
+        content:"👤 模拟客服 · "; font-size:11px; color:#ea580c; font-weight:600;
+    }
 </style>
 {% endblock %}
 {% block content %}
@@ -55,6 +121,16 @@
     </div>
 
     <div class="chat-input-area">
+        <div class="transfer-panel" id="transfer-panel">
+            <div class="label">
+                <span class="badge">🔔 模拟模式</span>
+                <span id="transfer-status-text">当前由 AI 助手应答</span>
+            </div>
+            <div>
+                <button id="take-over-btn" onclick="takeOver()">🙋 接管会话</button>
+                <button id="release-btn" onclick="releaseSession()" style="display:none;">🔄 切回 AI</button>
+            </div>
+        </div>
         <div class="chat-actions">
             <button onclick="clearSession()">🗑 清除上下文</button>
             <button onclick="loadHistory()"><i class="fa-solid fa-list-check"></i> 加载历史</button>
@@ -81,12 +157,42 @@ function addMsg(role, content) {
     const div = document.createElement("div");
     div.className = `msg msg-${role}`;
     div.innerHTML = formatContent(content);
-    // 移除欢迎消息
     const welcome = msgDiv.querySelector(".welcome-msg");
     if (welcome) welcome.remove();
     msgDiv.appendChild(div);
     msgDiv.scrollTop = msgDiv.scrollHeight;
     return div;
+}
+
+function addGuideTransferCard(data) {
+    const div = document.createElement("div");
+    div.className = "msg-guide-transfer";
+    const kws = data.transfer_keywords || [];
+    const kwHtml = kws.map(k =>
+        `<span class="kw" onclick="quickSend(this.dataset.kw)" data-kw="${k}">${k}</span>`
+    ).join("");
+    div.innerHTML =
+        `<div class="title">💡 引导转人工</div>` +
+        `<div class="body">${(data.reply || "").replace(/\n/g, "<br>")}</div>` +
+        (kws.length ? (
+            `<div class="keywords">` +
+            `<div class="keywords-label">点击下面的关键词即可立即转人工：</div>` +
+            kwHtml +
+            `<div class="kw-hint">（也可以手动输入以上任意关键词）</div>` +
+            `</div>`
+        ) : "");
+    const welcome = msgDiv.querySelector(".welcome-msg");
+    if (welcome) welcome.remove();
+    msgDiv.appendChild(div);
+    msgDiv.scrollTop = msgDiv.scrollHeight;
+    return div;
+}
+
+function quickSend(kw) {
+    // 用于引导卡片里点击关键词直接发送
+    if (isLoading) return;
+    input.value = kw;
+    sendMessage();
 }
 
 function addLoadingMsg() {
@@ -126,7 +232,14 @@ async function sendMessage() {
         });
         const r = await resp.json();
         if (r.code === 0) {
-            addMsg("assistant", r.data.reply);
+            if (r.data.type === "transfer_human") {
+                addTransferCard(r.data);
+                syncTransferStatus();
+            } else if (r.data.type === "guide_transfer") {
+                addGuideTransferCard(r.data);
+            } else {
+                addMsg("assistant", r.data.reply);
+            }
         }
         isLoading = false;
         sendBtn.disabled = false;
@@ -142,6 +255,30 @@ async function sendMessage() {
             body: JSON.stringify({message})
         });
 
+        // ── 优先看 Content-Type，分流式 / JSON ──
+        const ct = resp.headers.get("content-type") || "";
+        if (ct.includes("application/json")) {
+            removeLoadingMsg();
+            const r = await resp.json();
+            if (r.code === 0) {
+                if (r.data.type === "transfer_human") {
+                    addTransferCard(r.data);
+                    syncTransferStatus();
+                } else if (r.data.type === "guide_transfer") {
+                    addGuideTransferCard(r.data);
+                } else if (r.data.type === "human_servicer") {
+                    addMsg("human", r.data.reply);
+                } else {
+                    addMsg("assistant", r.data.reply);
+                }
+            }
+            isLoading = false;
+            sendBtn.disabled = false;
+            input.focus();
+            return;
+        }
+
+        // ── 流式响应 ──
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
         removeLoadingMsg();
@@ -161,7 +298,15 @@ async function sendMessage() {
                         const json = JSON.parse(data);
                         if (json.chunk) {
                             fullContent += json.chunk;
-                            assistantDiv.innerHTML = formatContent(fullContent);
+                            let badge = "";
+                            if (!fullContent && json.kb_hit !== undefined) {
+                                if (json.kb_hit > 0) {
+                                    badge = `<span style="font-size:11px;color:#2563eb;background:#dbeafe;padding:2px 6px;border-radius:4px;margin-left:6px;">📚 命中知识库 ${json.kb_hit} 条</span>`;
+                                } else {
+                                    badge = `<span style="font-size:11px;color:#9ca3af;background:#f3f4f6;padding:2px 6px;border-radius:4px;margin-left:6px;">未命中知识库</span>`;
+                                }
+                            }
+                            assistantDiv.innerHTML = formatContent(fullContent) + badge;
                             msgDiv.scrollTop = msgDiv.scrollHeight;
                         }
                     } catch(e) {}
@@ -178,13 +323,97 @@ async function sendMessage() {
     input.focus();
 }
 
+// ── 转人工（模拟）相关 ──
+
+function addTransferCard(data) {
+    const div = document.createElement("div");
+    div.className = "msg-transfer";
+    div.innerHTML =
+        `<div class="title">🔔 已触发转人工</div>` +
+        `<div>${data.reply.replace(/\n/g, "<br>")}</div>` +
+        `<div class="sub" style="margin-top:8px;">接管客服：<b>${data.servicer_name || '客服'}</b></div>`;
+    const welcome = msgDiv.querySelector(".welcome-msg");
+    if (welcome) welcome.remove();
+    msgDiv.appendChild(div);
+    msgDiv.scrollTop = msgDiv.scrollHeight;
+    return div;
+}
+
+async function syncTransferStatus() {
+    try {
+        const resp = await fetch(`/api/bot/${BOT_ID}/chat/transfer`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+            body: JSON.stringify({action: "status"})
+        });
+        const r = await resp.json();
+        if (r.code === 0) applyTransferUI(r.data);
+    } catch(e) { console.error(e); }
+}
+
+function applyTransferUI(d) {
+    const panel = document.getElementById("transfer-panel");
+    const text = document.getElementById("transfer-status-text");
+    const takeBtn = document.getElementById("take-over-btn");
+    const releaseBtn = document.getElementById("release-btn");
+    if (!panel) return;
+    if (d.taken_over) {
+        panel.classList.add("taken");
+        text.innerHTML = `<b>👤 ${d.servicer_name}</b> 正在接管会话`;
+        takeBtn.style.display = "none";
+        releaseBtn.style.display = "inline-block";
+    } else {
+        panel.classList.remove("taken");
+        text.textContent = "当前由 AI 助手应答";
+        takeBtn.style.display = "inline-block";
+        releaseBtn.style.display = "none";
+    }
+}
+
+async function takeOver() {
+    if (!confirm("进入模拟人工接管模式？后续消息将由模拟客服应答。")) return;
+    try {
+        const resp = await fetch(`/api/bot/${BOT_ID}/chat/transfer`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+            body: JSON.stringify({action: "take_over"})
+        });
+        const r = await resp.json();
+        alert(r.msg);
+        syncTransferStatus();
+    } catch(e) { alert("操作失败: " + e.message); }
+}
+
+async function releaseSession() {
+    if (!confirm("确认切回 AI 助手？")) return;
+    try {
+        const resp = await fetch(`/api/bot/${BOT_ID}/chat/transfer`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+            body: JSON.stringify({action: "release"})
+        });
+        const r = await resp.json();
+        alert(r.msg);
+        syncTransferStatus();
+    } catch(e) { alert("操作失败: " + e.message); }
+}
+
+syncTransferStatus();
+
 async function clearSession() {
     if (!confirm("确定清除当前对话上下文吗？")) return;
     await fetch(`/api/bot/${BOT_ID}/chat/history/clear`, {
         method: "POST",
         headers: {"Authorization": "Bearer " + TOKEN}
     });
+    // 同时切回 AI
+    await fetch(`/api/bot/${BOT_ID}/chat/transfer`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+        body: JSON.stringify({action: "release"})
+    }).catch(() => {});
     msgDiv.innerHTML = `<div class="welcome-msg"><div class="icon"><i class="fa-solid fa-robot"></i></div><p>上下文已清除，开始新的对话吧</p></div>`;
+    syncTransferStatus();
 }
 
 async function loadHistory() {

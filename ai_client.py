@@ -53,7 +53,7 @@ class AIClient:
 
     def chat(self, messages: list, max_tokens: int = None,
              stream_callback=None) -> str:
-        """非流式聊天"""
+        """非流式聊天（带 provider 自动回退）"""
         try:
             response = self.client.chat.completions.create(
                 model=self.model,
@@ -64,8 +64,31 @@ class AIClient:
             )
             return response.choices[0].message.content or ""
         except Exception as e:
-            logger.error(f"AI chat error: {e}")
-            return f"[AI服务暂时不可用: {str(e)}]"
+            err_msg = str(e)
+            logger.error(f"AI chat error: {err_msg}")
+            # openai 超时/失败 → 自动回退到 qwen（如果配置了）
+            if self.provider == "openai" and Config.QWEN_API_KEY:
+                logger.warning(
+                    f"openai 调用失败 ({err_msg[:80]})，自动回退到 qwen"
+                )
+                try:
+                    fallback = OpenAI(
+                        api_key=Config.QWEN_API_KEY,
+                        base_url=Config.QWEN_BASE_URL,
+                        timeout=httpx.Timeout(60.0, connect=10.0),
+                        max_retries=0,
+                    )
+                    response = fallback.chat.completions.create(
+                        model=Config.QWEN_MODEL,
+                        messages=messages,
+                        max_tokens=max_tokens or Config.OPENAI_MAX_TOKEN,
+                        temperature=self.temperature,
+                        stream=False,
+                    )
+                    return response.choices[0].message.content or ""
+                except Exception as e2:
+                    logger.error(f"qwen 回退也失败: {e2}")
+            return f"[AI服务暂时不可用: {err_msg}]"
 
     def chat_stream(self, messages: list, max_tokens: int = None
                     ) -> Generator[str, None, None]:
@@ -118,10 +141,18 @@ class SessionContext:
 _sessions: dict = {}  # key: user_identity -> SessionContext
 
 
-def get_session(user_identity: str, system_prompt: str = ""
-                ) -> SessionContext:
-    """获取或创建用户会话"""
+def get_session(user_identity: str, system_prompt: str = "",
+                force_new: bool = False) -> SessionContext:
+    """获取或创建用户会话
+
+    :param force_new: True=强制创建新 session（新 system_prompt 生效），
+                       用于 KB 命中场景，避免旧 prompt 被复用
+    """
     key = f"session:{user_identity}"
+    if force_new:
+        session = SessionContext(user_identity, system_prompt)
+        _sessions[key] = session
+        return session
     session = _sessions.get(key)
     if session is None or not session.is_active:
         session = SessionContext(user_identity, system_prompt)

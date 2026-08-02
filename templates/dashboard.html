@@ -95,7 +95,7 @@
             <h3>{{ bot.name }}</h3>
             <div class="desc">{{ bot.description or '暂无描述' }}</div>
             <div class="meta">
-                {{ bot.model_type }} / {{ bot.model_name }} · {{ bot.updated_at.strftime('%m-%d %H:%M') }}
+                {{ bot.model_type }} / {{ bot.model_name }} · {{ bot.updated_at | bjtime('%m-%d %H:%M') }}
             </div>
             <div class="actions">
                 <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary btn-sm"><i class="fa-solid fa-comments"></i> 对话</a>
@@ -120,4 +120,33 @@
         <a href="/bot/0/chat" class="btn btn-outline"><i class="fa-solid fa-comments"></i> Web 调试</a>
     </div>
 </div>
+{% endblock %}
+{% block extra_scripts %}
+<script>
+(function() {
+    // 加载仪表盘统计数据
+    function loadStats() {
+        fetch('/api/bot/dashboard-stats', { credentials: 'same-origin' })
+            .then(r => r.json())
+            .then(res => {
+                if (res.code === 0 && res.data) {
+                    var d = res.data;
+                    // 今日对话数
+                    document.getElementById('stat-total-chats').textContent = d.today_conversations;
+                    // 当前模型
+                    document.getElementById('stat-model').textContent = d.current_model || '-';
+                    // 服务状态（可选更新）
+                    var statusEl = document.getElementById('stat-status');
+                    if (statusEl && d.service_status) {
+                        statusEl.textContent = d.service_status;
+                    }
+                }
+            })
+            .catch(err => console.error('加载统计数据失败:', err));
+    }
+
+    // 页面加载后立即执行
+    document.addEventListener('DOMContentLoaded', loadStats);
+})();
+</script>
 {% endblock %}

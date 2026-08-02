@@ -70,7 +70,7 @@
             <span class="badge badge-model">客服: {{ binding.open_kfid[:12] }}...</span>
             {% endfor %}
         </div>
-        <div class="meta">更新于 {{ bot.updated_at.strftime('%Y-%m-%d %H:%M') }}</div>
+        <div class="meta">更新于 {{ bot.updated_at | bjtime('%Y-%m-%d %H:%M') }}</div>
         <div class="actions">
             <a href="/bot/{{ bot.id }}/chat" class="btn btn-primary btn-sm"><i class="fa-solid fa-comments"></i></a>
             <a href="/bot/{{ bot.id }}" class="btn btn-outline btn-sm">设置</a>
